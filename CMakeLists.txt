@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(Pineapple1x VERSION 0.1.0 LANGUAGES CXX)
+
+enable_language(RC)
+add_executable(Pineapple1x WIN32 src/main.cpp src/launcher.cpp src/project.cpp src/launcher.rc
+    src/editor.cpp src/scene.cpp src/paint.cpp src/gpu_preview.cpp src/webstack.cpp src/kit.cpp src/runtime/kit.rc)
+target_compile_features(Pineapple1x PRIVATE cxx_std_17)
+target_compile_definitions(Pineapple1x PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(Pineapple1x PRIVATE user32 gdi32 shell32 ole32 uuid comdlg32)
+target_compile_options(Pineapple1x PRIVATE $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:CXX>>:/utf-8>)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(PineappleProjectTest tests/project_test.cpp src/project.cpp src/webstack.cpp src/kit.cpp
+        src/scene.cpp src/paint.cpp src/gpu_preview.cpp src/runtime/kit.rc)
+    target_link_libraries(PineappleProjectTest PRIVATE user32 gdi32)
+    target_compile_features(PineappleProjectTest PRIVATE cxx_std_17)
+    target_compile_definitions(PineappleProjectTest PRIVATE UNICODE _UNICODE NOMINMAX)
+    add_test(NAME project_templates COMMAND PineappleProjectTest "${CMAKE_CURRENT_BINARY_DIR}/test-projects")
+    find_program(PINEAPPLE_NODE node)
+    if(PINEAPPLE_NODE)
+        add_test(NAME game_api COMMAND "${PINEAPPLE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/kit.test.mjs")
+        add_test(NAME generated_syntax COMMAND "${PINEAPPLE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated.test.mjs" "${CMAKE_CURRENT_BINARY_DIR}/test-projects")
+        set_tests_properties(generated_syntax PROPERTIES DEPENDS project_templates)
+    endif()
+endif()
