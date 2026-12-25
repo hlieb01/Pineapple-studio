@@ -26,7 +26,7 @@ std::string Extension(const std::string& s) {
 bool SafeName(std::string name) {
     if(name.empty() || name[0]=='/' || name.find('\\')!=std::string::npos || name.find(':')!=std::string::npos) return false;
     fs::path p=fs::u8path(name);
-    for(auto& part:p) if(part==".." || part==".") return false;
+    for(const auto& part:p) if(part==".." || part==".") return false;
     return !p.is_absolute();
 }
 Json5 Manifest(const std::string& text,const fs::path& archive) {
