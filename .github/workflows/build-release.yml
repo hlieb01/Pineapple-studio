@@ -1,0 +1,89 @@
+name: Build and release Studio
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            package: windows-x64
+          - os: ubuntu-24.04
+            package: linux-x64
+          - os: macos-15
+            package: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libasound2-dev libpulse-dev pkg-config
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --parallel 3
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/Release/Pineapple1x.exe,build/Release/wgpu_native.dll,licenses -DestinationPath Pineapple-Studio-${{ matrix.package }}.zip
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p package/Pineapple-Studio
+          cp build/Pineapple1x build/libwgpu_native.so build/avatar.bmp package/Pineapple-Studio/
+          cp -R licenses package/Pineapple-Studio/
+          build/Pineapple1x --version
+          tar -czf Pineapple-Studio-${{ matrix.package }}.tar.gz -C package Pineapple-Studio
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          cp -R licenses build/Pineapple1x.app/Contents/Resources/
+          build/Pineapple1x.app/Contents/MacOS/Pineapple1x --version
+          ditto -c -k --sequesterRsrc --keepParent build/Pineapple1x.app Pineapple-Studio-${{ matrix.package }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pineapple-Studio-${{ matrix.package }}
+          path: |
+            Pineapple-Studio-${{ matrix.package }}.zip
+            Pineapple-Studio-${{ matrix.package }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v0.2.${{ github.run_number }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" packages/* --clobber
+          else
+            gh release create "$TAG" packages/* --target "$GITHUB_SHA" --title "Pineapple Studio $TAG" --generate-notes
+          fi

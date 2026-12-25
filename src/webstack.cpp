@@ -226,7 +226,15 @@ export default function Layout({ children }) {
         else run+="call "+CommandFor(s.runtime,"dev")+"\r\n";
         run+=":end\r\npause\r\n"; Put(root,L"pineapple-run.cmd",run);
         Put(root,L"pineapple-build.cmd","@echo off\r\ncd /d \"%~dp0\"\r\ncall "+CommandFor(s.runtime,"build")+"\r\npause\r\n");
-        Put(root,L"STACK.md","## Web stack\n\nInstall the selected runtime and project dependencies before running. Use pineapple-run.cmd or pineapple-build.cmd from Pineapple Studio. For Node use npm install, for Bun bun install, and for Deno deno install when dependencies are present. Next.js compatibility with alternative runtimes depends on the installed versions. WebGPU requires a supported browser and a local server.\n");
+        Put(root,L"STACK.md","## Web stack\n\nInstall the selected runtime and project dependencies before running. Use pineapple-run.cmd or pineapple-build.cmd on Windows, and sh pineapple-run.sh or sh pineapple-build.sh on Linux and macOS. For Node use npm install, for Bun bun install, and for Deno deno install when dependencies are present. Next.js compatibility with alternative runtimes depends on the installed versions. WebGPU requires a supported browser and a local server.\n");
+        std::string unixRun="#!/bin/sh\nset -e\ncd \"$(dirname \"$0\")\"\n";
+        if(!framework && ts) unixRun+=CommandFor(s.runtime,"build")+"\n";
+        if(!framework && s.runtime==1) unixRun+="node server.mjs\n";
+        else if(!framework && s.runtime==2) unixRun+="bun server.mjs\n";
+        else if(!framework && s.runtime==3) unixRun+="deno run --allow-net --allow-read server.mjs\n";
+        else unixRun+=CommandFor(s.runtime,"dev")+"\n";
+        Put(root,L"pineapple-run.sh",unixRun);
+        Put(root,L"pineapple-build.sh","#!/bin/sh\nset -e\ncd \"$(dirname \"$0\")\"\n"+CommandFor(s.runtime,"build")+"\n");
         return true;
     } catch (...) { return false; }
 }

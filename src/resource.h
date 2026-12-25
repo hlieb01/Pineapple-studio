@@ -1,5 +1,7 @@
 #pragma once
 #define IDD_NEW 101
+#define IDI_APP_ICON 110
+#define IDR_APP_AVATAR 111
 #define IDC_NAME 1001
 #define IDC_FOLDER 1002
 #define IDC_BROWSE 1003

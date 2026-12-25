@@ -1,6 +1,10 @@
 #include "kit.h"
 #include "textio.h"
+#ifndef _WIN32
+#include "kit_data.h"
+#endif
 bool WriteGameKit(const std::filesystem::path& root) {
+#ifdef _WIN32
     HRSRC resource=FindResourceW(nullptr,MAKEINTRESOURCEW(201),RT_RCDATA);
     if(!resource) return false;
     HGLOBAL loaded=LoadResource(nullptr,resource);
@@ -8,6 +12,9 @@ bool WriteGameKit(const std::filesystem::path& root) {
     DWORD size=SizeofResource(nullptr,resource);
     if(!bytes || !size) return false;
     if (!WriteText(root/L"src"/L"pineapple-kit.js",std::string(bytes,size))) return false;
+#else
+    if (!WriteText(root/L"src"/L"pineapple-kit.js",PineappleKitData)) return false;
+#endif
     return WriteText(root/L"PINEAPPLE_API.md",R"DOC(# Pineapple game API
 
 The module src/pineapple-kit.js contains 254 exported functions.

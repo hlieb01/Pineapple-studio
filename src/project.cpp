@@ -1,7 +1,7 @@
 #include "project.h"
 #include "webstack.h"
 #include "kit.h"
-#include <windows.h>
+#include "textio.h"
 #include <algorithm>
 #include <cwctype>
 #include <fstream>
@@ -13,20 +13,11 @@ namespace fs = std::filesystem;
 namespace {
 std::string Utf8(const std::wstring& value)
 {
-    if (value.empty()) return {};
-    int size = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
-    std::string result(size, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), size, nullptr, nullptr);
-    return result;
+    return ToUtf8(value);
 }
 std::wstring Wide(const std::string& value)
 {
-    if (value.empty()) return {};
-    int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (!size) throw std::runtime_error("Invalid UTF-8");
-    std::wstring result(size, L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), size);
-    return result;
+    return FromUtf8(value);
 }
 bool ValidUrl(const std::wstring& url)
 {

@@ -19,6 +19,7 @@ struct LauncherState {
     HWND preview = nullptr;
     HWND editor = nullptr;
     HFONT titleFont = nullptr;
+    HICON avatar = nullptr;
 };
 struct NewResult { fs::path file; ProjectSettings settings; };
 
@@ -240,6 +241,12 @@ LRESULT CALLBACK LauncherProc(HWND window, UINT message, WPARAM wParam, LPARAM l
     if (!state) return DefWindowProcW(window, message, wParam, lParam);
     switch (message) {
     case WM_CREATE: {
+        state->avatar=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDI_APP_ICON),
+            IMAGE_ICON,82,82,LR_DEFAULTCOLOR);
+        if(state->avatar) {
+            HWND logo=Control(window,L"STATIC",L"",SS_ICON|SS_CENTERIMAGE,595,10,90,82);
+            SendMessageW(logo,STM_SETIMAGE,IMAGE_ICON,(LPARAM)state->avatar);
+        }
         HWND title = Control(window, L"STATIC", L"Pineapple-1x", 0, 24, 20, 480, 40);
         state->titleFont = CreateFontW(30, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
@@ -295,6 +302,7 @@ LRESULT CALLBACK LauncherProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_DESTROY:
         if (state->titleFont) DeleteObject(state->titleFont);
+        if (state->avatar) DestroyIcon(state->avatar);
         PostQuitMessage(0);
         return 0;
     }
@@ -310,6 +318,7 @@ int RunLauncher(HINSTANCE instance, int showCommand)
     cls.lpfnWndProc = LauncherProc;
     cls.hInstance = instance;
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
     cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     cls.lpszClassName = kClass;
     if (!RegisterClassW(&cls)) { CoUninitialize(); return 1; }

@@ -4,6 +4,10 @@
 #include "gpu_preview.h"
 #include "textio.h"
 #include "resource.h"
+#ifdef PINEAPPLE_WITH_IMGUI
+#include "imgui_studio.h"
+#include <memory>
+#endif
 #include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -39,7 +43,13 @@ struct State {
     std::vector<std::uint32_t> paintUndo;
     std::vector<fs::path> entries;
     HFONT mono=nullptr;
+#ifdef PINEAPPLE_WITH_IMGUI
+    std::unique_ptr<ImGuiStudio> studio;
+#endif
 };
+#ifdef PINEAPPLE_WITH_IMGUI
+void OpenStudio(State& s);
+#endif
 std::wstring WindowText(HWND w) {
     int n=GetWindowTextLengthW(w);
     std::wstring s(n+1,L'\0'); GetWindowTextW(w,s.data(),n+1); s.resize(n); return s;
@@ -202,6 +212,9 @@ bool SwitchMode(State& s,Mode m) {
         m==Assets?L"Импортируйте OBJ или BMP. Двойной щелчок открывает изображение или модель.":
         m==Shader?L"WGSL: vs_main принимает location(0) vec3, fs_main возвращает цвет. WebGPU открывает предпросмотр.":
         L"Двойной щелчок по файлу открывает его. Ctrl+S сохраняет.");
+#ifdef PINEAPPLE_WITH_IMGUI
+    if(m==Scene) OpenStudio(s);
+#endif
     InvalidateRect(s.view,nullptr,FALSE); return true;
 }
 void Remember(State& s) {
@@ -271,6 +284,13 @@ void DrawScene(State& s,HDC dc,const RECT& r) {
     DeleteObject(grid); DeleteObject(axis); DeleteObject(normal); DeleteObject(selected);
 }
 void DrawView(State& s,HDC dc,const RECT& r) {
+#ifdef PINEAPPLE_WITH_IMGUI
+    if(s.mode==Scene) {
+        FillRect(dc,&r,(HBRUSH)(COLOR_WINDOW+1));
+        const wchar_t* text=L"Сцена отображается в окне ImGui Studio через WebGPU.";
+        TextOutW(dc,12,12,text,(int)wcslen(text)); return;
+    }
+#endif
     if(s.mode==Scene) { DrawScene(s,dc,r); return; }
     HBRUSH bg=CreateSolidBrush(RGB(38,43,49)); FillRect(dc,&r,bg); DeleteObject(bg);
     if(s.mode==Paint && !s.image.pixels.empty()) {
@@ -335,6 +355,10 @@ LRESULT CALLBACK ViewProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)s);
     }
     if(!s) return DefWindowProcW(w,msg,wp,lp);
+#ifdef PINEAPPLE_WITH_IMGUI
+    if(s->mode==Scene && (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MOUSEMOVE || msg==WM_MOUSEWHEEL))
+        return DefWindowProcW(w,msg,wp,lp);
+#endif
     int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
     switch(msg) {
     case WM_ERASEBKGND: return 1;
@@ -586,12 +610,18 @@ void Command(State& s,int id) {
     }
     case ResetView: s.yaw=.55; s.pitch=.38; s.zoom=1; InvalidateRect(s.view,nullptr,FALSE); break;
     case Preview: {
+#ifdef PINEAPPLE_WITH_IMGUI
+        OpenStudio(s);
+        if(s.studio && s.mode==Shader) s.studio->ShowShader(ToUtf8(WindowText(s.edit)));
+        break;
+#else
         std::filesystem::path output;
         std::vector<SceneObject> objects=s.objects; std::string shader;
         if(s.mode==Shader) { SceneObject o; o.mesh=MakeCube(); objects={o}; shader=ToUtf8(WindowText(s.edit)); }
         if(!WriteGpuPreview(s.root,objects,shader,output)) Warn(s,L"Не удалось создать предпросмотр.");
         else ShellExecuteW(s.window,L"open",output.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
         break;
+#endif
     }
     case NewScene:
         if(s.sceneDirty) {
@@ -642,6 +672,11 @@ HMENU EditorMenu() {
     group(L"Рисование",{{L"Новый рисунок",NewPaint},{L"Открыть BMP",OpenPaint},{L"Цвет кисти",Color},
           {L"Уменьшить кисть",Smaller},{L"Увеличить кисть",Larger}});
     group(L"Шейдер",{{L"Новый WGSL",NewShader}});
+#ifdef PINEAPPLE_WITH_IMGUI
+    HMENU studio=CreatePopupMenu();
+    AppendMenuW(studio,MF_STRING,3300,L"Открыть ImGui Studio");
+    AppendMenuW(bar,MF_POPUP,(UINT_PTR)studio,L"ImGui");
+#endif
     return bar;
 }
 bool SceneKey(State& s,WPARAM key) {
@@ -679,6 +714,44 @@ bool CloseEditor(State& s) {
     }
     return true;
 }
+#ifdef PINEAPPLE_WITH_IMGUI
+void OpenStudio(State& s) {
+    if(s.studio) {
+        if(s.studio->IsOpen()) { s.studio->Open(s.window,s.root); return; }
+        s.studio.reset();
+    }
+    auto sync=[&s]() {
+        if(s.mode==Scene) FillList(s);
+        InvalidateRect(s.view,nullptr,FALSE);
+    };
+    auto action=[&s](StudioAction a) {
+        if(a==StudioAction::Tools) { ShowWindow(s.window,SW_RESTORE); SetForegroundWindow(s.window); return; }
+        if(a==StudioAction::Save) { SaveSceneFile(s); return; }
+        if(!SwitchMode(s,Scene)) return;
+        switch(a) {
+        case StudioAction::Cube: Command(s,Cube); break;
+        case StudioAction::Sphere: Command(s,Sphere); break;
+        case StudioAction::Plane: Command(s,Plane); break;
+        case StudioAction::Delete: Command(s,Remove); break;
+        case StudioAction::Duplicate: Command(s,Duplicate); break;
+        case StudioAction::Undo: Command(s,Undo); break;
+        case StudioAction::Shader: Command(s,AssignShader); break;
+        default: break;
+        }
+    };
+    s.studio=std::make_unique<ImGuiStudio>(s.objects,s.selected,
+        [&s](){ Remember(s); },
+        [&s,sync](){ s.sceneDirty=true; sync(); },sync,action,
+        [&s](){ auto p=Dialog(s,false,shaderFilter,nullptr); return p.empty()?std::string{}:ReadText(p); },
+        [&s](const std::string& source) {
+            auto p=Dialog(s,true,shaderFilter,L"wgsl",s.root/L"shaders"/L"basic.wgsl");
+            if(!p.empty() && !WriteText(p,source)) Warn(s,L"Не удалось сохранить WGSL.");
+        });
+    if(!s.studio->Open(s.window,s.root)) {
+        s.studio.reset(); Warn(s,L"Не удалось запустить ImGui Studio с WebGPU.");
+    }
+}
+#endif
 LRESULT CALLBACK EditorProc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
     auto* s=(State*)GetWindowLongPtrW(w,GWLP_USERDATA);
     if(m==WM_NCCREATE) {
@@ -694,6 +767,10 @@ LRESULT CALLBACK EditorProc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         };
         const wchar_t* names[]={L"Код",L"Ассеты",L"Сцена",L"Рисование",L"Шейдеры"};
         for(int i=0;i<5;++i) s->tabs[i]=child(L"BUTTON",names[i],WS_TABSTOP|BS_PUSHBUTTON,3000+i);
+#ifdef PINEAPPLE_WITH_IMGUI
+        HWND studio=child(L"BUTTON",L"ImGui Studio",WS_TABSTOP|BS_PUSHBUTTON,3300);
+        MoveWindow(studio,570,8,130,30,TRUE);
+#endif
         for(int i=0;i<8;++i) s->actions[i]=child(L"BUTTON",L"",WS_TABSTOP|BS_PUSHBUTTON,3100+i);
         s->list=child(L"LISTBOX",L"",WS_TABSTOP|WS_BORDER|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,3200);
         s->edit=child(L"EDIT",L"",WS_TABSTOP|WS_BORDER|WS_HSCROLL|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_AUTOHSCROLL|ES_WANTRETURN,3201);
@@ -722,6 +799,9 @@ LRESULT CALLBACK EditorProc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
     case WM_SIZE: if(s->status) Layout(*s); return 0;
     case WM_COMMAND: {
         int id=LOWORD(wp), notify=HIWORD(wp);
+#ifdef PINEAPPLE_WITH_IMGUI
+        if(id==3300) { OpenStudio(*s); return 0; }
+#endif
         if(id>=3000 && id<3005) { SwitchMode(*s,(Mode)(id-3000)); return 0; }
         if(id==3201 && notify==EN_CHANGE && !s->setting && (s->mode==Code||s->mode==Shader)) {
             s->textDirty=true; return 0;
@@ -768,21 +848,48 @@ void RunEditor(HWND owner,const fs::path& root) {
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1200,780,owner,EditorMenu(),instance,&s);
     if(!w) { MessageBoxW(owner,L"Не удалось открыть редактор.",L"Pineapple-1x",MB_OK|MB_ICONWARNING); return; }
     EnableWindow(owner,FALSE); ShowWindow(w,SW_SHOW); UpdateWindow(w);
+#ifdef PINEAPPLE_WITH_IMGUI
+    OpenStudio(s);
+#endif
     MSG msg{};
-    while(IsWindow(w)) {
-        int result=GetMessageW(&msg,nullptr,0,0);
-        if(result<=0) { if(result==0) PostQuitMessage((int)msg.wParam); break; }
+    auto dispatch=[&](MSG& msg) {
         if(msg.message==WM_KEYDOWN && (msg.hwnd==w || IsChild(w,msg.hwnd))) {
             bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
             if(ctrl && (msg.wParam=='S'||msg.wParam=='Z'||msg.wParam=='F')) {
                 int id=msg.wParam=='S'?Save:msg.wParam=='Z'?Undo:Find;
                 if(id!=Find || s.mode==Code||s.mode==Shader) Command(s,id);
-                continue;
+                return;
             }
-            if(s.mode==Scene && !ctrl && SceneKey(s,msg.wParam)) continue;
+            if(s.mode==Scene && !ctrl && SceneKey(s,msg.wParam)) return;
         }
-        if(!IsDialogMessageW(w,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        if((msg.hwnd!=w && !IsChild(w,msg.hwnd)) || !IsDialogMessageW(w,&msg)) {
+            TranslateMessage(&msg); DispatchMessageW(&msg);
+        }
+    };
+    bool quit=false;
+    while(IsWindow(w) && !quit) {
+#ifdef PINEAPPLE_WITH_IMGUI
+        if(s.studio && !s.studio->IsOpen()) s.studio.reset();
+        if(s.studio) {
+            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                if(msg.message==WM_QUIT) { PostQuitMessage((int)msg.wParam); quit=true; break; }
+                dispatch(msg);
+            }
+            if(!IsWindow(w) || quit) break;
+            if(s.studio && s.studio->IsOpen()) {
+                s.studio->Render();
+                if(s.studio->IsWindowIconic()) MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
+            }
+            continue;
+        }
+#endif
+        int result=GetMessageW(&msg,nullptr,0,0);
+        if(result<=0) { if(result==0) PostQuitMessage((int)msg.wParam); break; }
+        dispatch(msg);
     }
+#ifdef PINEAPPLE_WITH_IMGUI
+    s.studio.reset();
+#endif
     if(IsWindow(w)) DestroyWindow(w);
     EnableWindow(owner,TRUE); SetForegroundWindow(owner);
 }

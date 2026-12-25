@@ -1,6 +1,5 @@
 #include "scene.h"
 #include "textio.h"
-#include <windows.h>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -11,19 +10,10 @@ namespace fs = std::filesystem;
 namespace {
 constexpr double pi = 3.14159265358979323846;
 std::string Encode(const std::wstring& s) {
-    if (s.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
-    std::string r(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), n, nullptr, nullptr);
-    return r;
+    return ToUtf8(s);
 }
 std::wstring Decode(const std::string& s) {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0);
-    if (!n) return {};
-    std::wstring r(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), n);
-    return r;
+    return FromUtf8(s);
 }
 bool Finite(double n) { return std::isfinite(n) && std::abs(n) < 1e8; }
 }

@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr const char* PineappleKitData = R"PINEKIT(@PINEAPPLE_KIT_SOURCE@)PINEKIT";

@@ -1,0 +1,3 @@
+#include "../../resource.h"
+IDI_APP_ICON ICON "avatar.ico"
+IDR_APP_AVATAR RCDATA "avatar.png"
