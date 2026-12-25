@@ -1,6 +1,7 @@
 #include "webgpu_renderer.h"
 #include "gpu_preview.h"
 #include "paint.h"
+#include "textures/image.h"
 #include "textio.h"
 #include "resource.h"
 #include <wincodec.h>
@@ -224,7 +225,7 @@ struct EditorWebGpuRenderer::Impl {
         auto found=images.find(file);
         if(found!=images.end() && found->second.modified==modified) return found->second.group;
         PaintImage bitmap;
-        if(!bitmap.Load(file)) return nullptr;
+        if(!ReadTexture(file,bitmap.width,bitmap.height,bitmap.pixels)) return nullptr;
         if(found!=images.end()) { found->second.Release(); images.erase(found); }
         ImageBinding image{}; image.modified=modified;
         std::vector<uint32_t> pixels=bitmap.pixels;

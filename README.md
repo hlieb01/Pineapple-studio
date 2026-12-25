@@ -1,82 +1,66 @@
-# Pineapple-1x
+# Pineapple Studio
 
-Pineapple Studio — среда для создания веб-игр на Windows, Linux и macOS.
-Полный отчёт о реализации, проверках и ограничениях находится в [REPORT.md](REPORT.md).
+Pineapple Studio — редактор веб-игр на C++17, Dear ImGui и WebGPU. Сцена и интерфейс редактора используют один WebGPU render pass. Экспортируемые веб-проекты работают без ImGui.
 
-## Pineapple Studio
+## Скачать
 
-## Готовые сборки
+Готовые архивы доступны в [GitHub Releases](https://github.com/hlieb01/Pineapple-studio/releases).
 
-Пакеты публикуются в [GitHub Releases](https://github.com/hlieb01/Pineapple-studio/releases) после успешной сборки ветки `main` в GitHub Actions.
+| Платформа | Запуск |
+| --- | --- |
+| Windows x64 | Распакуйте ZIP и откройте `Pineapple1x.exe` рядом с `wgpu_native.dll`. |
+| Linux x64 | Распакуйте TAR.GZ и запустите `Pineapple-Studio/Pineapple1x`. |
+| macOS Apple Silicon | Распакуйте ZIP и откройте `Pineapple1x.app`. Приложение не подписано. |
 
-- Windows x64 — распакуйте ZIP и запустите `Pineapple1x.exe` рядом с `wgpu_native.dll`.
-- Linux x64 — распакуйте TAR.GZ и запустите `Pineapple-Studio/Pineapple1x`. Нужен системный графический драйвер с поддержкой WebGPU через wgpu-native.
-- macOS Apple Silicon — распакуйте ZIP и откройте `Pineapple1x.app`. Приложение не подписано и не нотарифицировано.
+Для сцены нужен работающий графический адаптер с поддержкой WebGPU через wgpu-native. В пакеты входят `PineappleCLI` и `PineappleDebugConsole`. На macOS они лежат в `Pineapple1x.app/Contents/MacOS`. На Windows у файлов расширение `.exe`.
 
-Linux и macOS используют SDL3 и WebGPU. Вкладки Studio позволяют создавать и открывать проекты, редактировать сцену, код и WGSL, импортировать ассеты и рисовать BMP. Для открытия файлов в SDL3-версии вводится путь. Возможности интерфейса пока отличаются от Win32-версии.
+## Проекты и библиотеки
 
-## Сборка из исходников
+Создавайте проекты с HTML5, HTML, HTM, XHTML 1.0, HTML 3.2 или HTML 4.01. HTM обозначает расширение файла. Доступны JavaScript, TypeScript и шаблоны Dart, Go/Wasm и ReScript. React, Next.js и WebGPU-шаблоны рассчитаны на HTML5 и JavaScript/TypeScript.
 
-На Linux и macOS нужны CMake 3.24+, C++17 и системные графические библиотеки для SDL3. CMake загружает SDL3, Dear ImGui и wgpu-native. Выполните `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`, затем `cmake --build build --config Release` и `ctest --test-dir build -C Release --output-on-failure`.
+В окне **Pineapple Tools → Libraries** добавляйте прямые HTTPS-ссылки, в том числе с cdnjs, jsDelivr и unpkg. Выберите тип script, module, css или wasm. Там же можно записать пакеты npm, Yarn или pnpm и инструменты npx. Список хранится в `pineapple-libraries.json5`, загрузчик — в `pineapple-libraries.js`. Для реестровых пакетов обновляется `package.json`. Установку запускает пользователь через `pineapple-deps.cmd` или `sh pineapple-deps.sh`. Для npx создаются отдельные команды. В одном проекте выбирайте один пакетный менеджер.
 
-## Работа в Studio
+После загрузки модулей их значения доступны через `await window.PineappleLibraries`. CDN-загрузка пакетов использует преобразованные модули jsDelivr. Для Wasm с импортами можно задать `window.Pineapple.wasmImports` до запуска загрузчика. Некоторые пакеты требуют собственного сборщика или дополнительных настроек. Браузеру может понадобиться локальный HTTP-сервер и разрешение CORS от CDN.
 
-Соберите движок и запустите `build\Release\Pineapple1x.exe`. Готовая отдельная сборка находится в `build\studio-release\Release\Pineapple1x.exe`. Создайте или откройте проект и нажмите «Редактор».
+Для Dart установите Dart SDK, для Go установите Go, для ReScript установите зависимости npm. В этих шаблонах выполните `npm install`, `npm run build`, затем `npm run dev`. Go собирается в Wasm. Для обычных веб-шаблонов инструкции запуска лежат в самом проекте. Для старых вариантов HTML современные возможности JavaScript и WebGPU могут быть недоступны в старых браузерах.
 
-- «Код» открывает и сохраняет текстовые файлы. Ctrl+S сохраняет, Ctrl+F ищет, Ctrl+Z отменяет изменение.
-- «Ассеты» импортирует файлы в `assets`. OBJ и BMP можно добавить на сцену.
-- «Сцена» открывает ImGui Studio с иерархией, WebGPU viewport и инспектором. Создавайте примитивы, меняйте трансформации и включайте редактирование вершин. ПКМ вращает вид, колесо меняет масштаб.
-- «Рисование» создаёт BMP кистью. Сохранённый рисунок можно добавить на сцену.
-- Кнопка WGSL в Studio открывает редактор шейдеров. «Применить» включает предпросмотр в том же viewport. Шейдер объекта назначается в инспекторе.
-- Меню сцены содержит экспорт OBJ и JSON. JSON можно загрузить через `loadJson` игрового API.
-- Меню «Файл» содержит запуск и сборку проекта.
+## Инструменты
 
-При создании проекта доступны Vanilla, React, Next.js, Node.js, Bun, Deno и WebGPU. Установите выбранную среду и зависимости проекта перед запуском. Для Node используйте `npm install`, для Bun — `bun install`, для Deno — `deno install`. Поддержка Next.js на альтернативных средах зависит от их версий.
+- **Сцена** — примитивы, трансформации, редактирование вершин, импорт OBJ и изображений PNG/JPEG/BMP, назначение WGSL. ПКМ вращает камеру, колесо меняет масштаб.
+- **Shader space** — визуальные узлы цвета, координат, UV, арифметики, смешивания, синуса и ограничения. Перетаскивайте узлы, соединяйте выход с входом, задавайте выход графа. Сохраняйте `.jam`, экспортируйте WGSL или пару GLSL `.fsh` / `.vsh`, включайте предпросмотр в сцене. Импорт GLSL сейчас распознаёт фрагментный шейдер с постоянным цветом `vec4`.
+- **Texture paint** — кисть, линия, прямоугольник, эллипс, заливка, пипетка, ластик, слои, прозрачность слоя, отмена и сетка. Открывает PNG/JPEG/BMP, экспортирует RGB PNG. Формат `.pine-texture` сохраняет слои. При импорте прозрачность изображения смешивается с серым фоном.
+- **Fonts** — импорт TTF/OTF в `assets/fonts` и предпросмотр шрифта в интерфейсе.
+- **Packages** — создание, просмотр, упаковка и распаковка ZIP-пакетов Pineapple.
+- **Debug console** — команды проекта внутри редактора. Те же команды доступны в `PineappleCLI` и интерактивном `PineappleDebugConsole`.
 
-Новые проекты содержат `src/pineapple-kit.js` с 254 экспортируемыми функциями и `PINEAPPLE_API.md`. Для ES-модулей и WebGPU используйте локальный HTTP-сервер.
+### Пакеты Pineapple
 
-Стартовая оболочка игрового движка на C++17 для Windows.
+Расширения `.paljs`, `.palts`, `.palgo`, `.palrescr` обозначают ZIP с `manifest.json5` и папками `Code`, `Lib`, `ASsembly`, `prefabs`. Манифест содержит формат, версию, язык и путь к точке входа. Это контейнер проекта. Компиляция в Wasm выполняется отдельным инструментом, если она нужна.
 
-## Возможности
-
-- Создание проекта с выбором HTML или HTML5 с Canvas.
-- Выбор TypeScript или JavaScript.
-- Подключение Three.js и Phaser через jsDelivr, unpkg или собственные HTTPS-адреса.
-- Открытие файла проекта .pineapple и просмотр index.html в браузере.
-- Профили 2D и 3D автоматически выбирают Phaser и Three.js.
-- Своя HTTPS-ссылка на JavaScript, ES-модуль или WebAssembly.
-
-## Свои библиотеки и Wasm
-
-В окне создания проекта отметьте «Своя ссылка», вставьте прямой HTTPS-адрес файла и выберите его тип. Используйте доверенные источники. Загрузчик находится в `src/pineapple-loader.js`.
-
-Результат доступен через `await window.Pineapple.library` внутри асинхронной функции. Для ES-модуля это его экспортируемые значения, для Wasm — exports экземпляра, для обычного скрипта — значение true после загрузки.
-
-Для Wasm с импортами можно вызвать `await window.Pineapple.loadWasm(url, imports)`. Автоматическая загрузка по ссылке использует пустой объект импортов. Модулям, собранным с Emscripten, может понадобиться сопровождающий JS-загрузчик.
-
-Для загрузки Wasm и ES-модулей сервер CDN должен разрешать запросы браузера через CORS. Для локальных файлов используйте HTTP-сервер.
-
-При создании проекта Pineapple-1x добавляет index.html, исходники в src и файл .pineapple. Для TypeScript также создаются dist/main.js, package.json и tsconfig.json. Адреса библиотек записываются в index.html. Для Three.js используется import map с именем three, для Phaser подключается обычный script.
-
-Чтобы пересобрать TypeScript после изменения исходников, установите Node.js и выполните в папке созданного проекта:
-
-```powershell
-npm install
-npm run build
+```sh
+PineappleCLI pal init example ts
+PineappleCLI pal pack example example.palts
+PineappleCLI pal inspect example.palts
+PineappleCLI pal unpack example.palts unpacked
+PineappleCLI --root mygame deps add lodash cdn https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js script
+PineappleCLI --root mygame deps add three npm three@0.182.0 module
+PineappleCLI --root mygame deps add tsc npx typescript@5.8.3 tool
+PineappleCLI shader compile graph.jam graph.wgsl
+PineappleDebugConsole --root mygame
 ```
 
-Для автоматической пересборки доступна команда `npm run watch`. Для загрузки библиотек с CDN нужен интернет. Для ES-модулей и загрузки игровых ресурсов рекомендуется запускать проект через локальный HTTP-сервер.
+На Windows запускайте `PineappleCLI.exe` из текущей папки как `.\PineappleCLI.exe`. Команда `help` показывает остальные команды.
 
-## Сборка движка
+## Сборка
 
-Нужны CMake 3.24+, Windows x64 и компилятор C++, например Visual Studio с компонентом «Разработка классических приложений на C++». При первой конфигурации CMake загружает Dear ImGui и wgpu-native из GitHub. Для Studio нужен доступный WebGPU-адаптер.
+Нужны CMake 3.24+, C/C++17 и системные зависимости SDL3 на Linux/macOS. При конфигурации CMake загружает Dear ImGui, SDL3 и wgpu-native для соответствующей платформы. miniz и stb включены в исходники.
 
-```powershell
-cmake -S . -B build
-cmake --build build --config Release
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel 3
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-При сборке Visual Studio запустите `build\Release\Pineapple1x.exe`. Для одноконфигурационного генератора файл обычно находится в `build\Pineapple1x.exe`.
+GitHub Actions собирает Windows x64, Linux x64 и macOS ARM64. После успешной сборки и тестов push в `main` публикует архивы и файл `SHA256SUMS.txt` в Releases. Лицензии зависимостей находятся в `licenses/`.
 
-Рядом с EXE должен находиться `wgpu_native.dll`. CMake копирует его автоматически. Параметр `-DPINEAPPLE_IMGUI=OFF` отключает ImGui Studio. Аватар хранится в `src/editor/ui/avatar.png` и встроен в EXE вместе с иконкой.
+Подробности проверок и ограничения перечислены в [REPORT.md](REPORT.md).

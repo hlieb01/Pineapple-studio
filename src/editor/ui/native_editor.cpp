@@ -1,6 +1,7 @@
 #include "editor.h"
 #include "scene.h"
 #include "paint.h"
+#include "textures/image.h"
 #include "gpu_preview.h"
 #include "textio.h"
 #include "resource.h"
@@ -449,22 +450,22 @@ void AddAssetFile(State& s,const fs::path& path) {
     auto ext=Lower(path.extension().wstring());
     if(ext==L".obj") {
         if(!ReadObj(path,o.mesh)) { Warn(s,L"Не удалось прочитать OBJ."); return; }
-    } else if(ext==L".bmp") {
+    } else if(ext==L".bmp" || ext==L".png" || ext==L".jpg" || ext==L".jpeg") {
         PaintImage image;
-        if(!image.Load(path)) { Warn(s,L"Не удалось прочитать BMP."); return; }
+        if(!ReadTexture(path,image.width,image.height,image.pixels)) { Warn(s,L"Не удалось прочитать изображение."); return; }
         double ratio=(double)image.width/image.height;
         o.mesh.vertices={{-ratio,1,0},{ratio,1,0},{ratio,-1,0},{-ratio,-1,0}};
         o.mesh.faces={{0,1,2,3}};
         std::error_code ec; o.image=fs::relative(path,s.root,ec);
         if(ec) o.image=path;
-    } else { Warn(s,L"На сцену можно добавить OBJ или BMP."); return; }
+    } else { Warn(s,L"На сцену можно добавить OBJ, PNG, JPEG или BMP."); return; }
     if(SwitchMode(s,Scene)) AddObject(s,std::move(o));
 }
 void OpenSelection(State& s) {
     int i=(int)SendMessageW(s.list,LB_GETCURSEL,0,0);
     if(i<0||i>=(int)s.entries.size()) return;
     auto p=s.entries[i]; auto ext=Lower(p.extension().wstring());
-    if(s.mode==Assets && (ext==L".obj"||ext==L".bmp")) { AddAssetFile(s,p); return; }
+    if(s.mode==Assets && (ext==L".obj"||ext==L".bmp"||ext==L".png"||ext==L".jpg"||ext==L".jpeg")) { AddAssetFile(s,p); return; }
     if(s.mode==Paint || ext==L".bmp") {
         if(!SwitchMode(s,Paint) || !Confirm(s,s.paintDirty)) return;
         PaintImage image;
@@ -526,7 +527,7 @@ void Command(State& s,int id) {
     case AddAsset: {
         int i=(int)SendMessageW(s.list,LB_GETCURSEL,0,0);
         if(s.mode==Assets && i>=0 && i<(int)s.entries.size()) AddAssetFile(s,s.entries[i]);
-        else { auto p=Dialog(s,false,L"Модели и изображения\0*.obj;*.bmp\0\0",nullptr); AddAssetFile(s,p); }
+        else { auto p=Dialog(s,false,L"Модели и изображения\0*.obj;*.bmp;*.png;*.jpg;*.jpeg\0\0",nullptr); AddAssetFile(s,p); }
         break;
     }
     case Folder:

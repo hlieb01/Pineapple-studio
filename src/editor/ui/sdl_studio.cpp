@@ -4,6 +4,7 @@
 #include "paint.h"
 #include "gpu_preview.h"
 #include "textio.h"
+#include "studio_tools.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <imgui.h>
@@ -29,7 +30,7 @@ struct Studio {
     fs::path root,project,sceneFile,editFile;
     std::vector<SceneObject> objects;
     int selected=-1,vertex=0;
-    bool vertices=false,shaderWindow=false,preview=false;
+    bool vertices=false,shaderWindow=false,preview=false,focusScene=false;
     StudioCamera camera;
     StudioViewport viewport;
     std::array<char,1024> folder{},projectPath{},projectName{},filePath{},importPath{},scenePath{};
@@ -38,8 +39,8 @@ struct Studio {
     std::array<float,3> brush{.2f,.75f,.45f};
     int radius=2,lastX=-1,lastY=-1;
     std::string status,previewCode;
-    int runtime=0,framework=0;
-    bool webgpu=false,typescript=true;
+    int runtime=0,framework=0,language=0,markup=1;
+    bool webgpu=false;
     Studio() {
         const char* home=std::getenv("HOME"); Put(folder,home?home:"."); Put(projectName,"MyGame");
         Put(shader,DefaultShader()); paint.Reset(64,64);
@@ -55,8 +56,11 @@ struct Studio {
         status="Project opened";
     }
     void Create() {
-        ProjectSettings s; s.name=FromUtf8(projectName.data()); s.typescript=typescript;
-        s.runtime=runtime; s.framework=framework; s.webgpu=webgpu && runtime!=0;
+        const char* languages[]={"typescript","javascript","dart","rescript","go"};
+        const char* markups[]={"html","html5","htm","xhtml","html3","html4"};
+        ProjectSettings s; s.name=FromUtf8(projectName.data()); s.typescript=language==0;
+        s.language=languages[language]; s.markup=markups[markup]; s.html5=markup==1;
+        s.runtime=runtime; s.framework=runtime?framework:0; s.webgpu=webgpu && runtime!=0;
         fs::path file; auto err=CreateProject(Path(folder.data()),s,file);
         if(!err.empty()) status=ToUtf8(err); else Open(file);
     }
@@ -74,11 +78,16 @@ struct Studio {
         ImGui::TextUnformatted("Create project");
         ImGui::InputText("Parent folder",folder.data(),folder.size());
         ImGui::InputText("Name",projectName.data(),projectName.size());
-        ImGui::Checkbox("TypeScript",&typescript);
+        const char* languages[]={"TypeScript","JavaScript","Dart","ReScript","Go"};
+        const char* markups[]={"HTML","HTML5","HTM","XHTML 1.0","HTML 3.2","HTML 4.01"};
+        if(ImGui::Combo("Language",&language,languages,5) && language>=2) { markup=1; runtime=framework=0; webgpu=false; }
+        if(ImGui::Combo("Markup",&markup,markups,6) && markup!=1) { runtime=framework=0; webgpu=false; }
         const char* runtimes[]={"Browser","Node.js","Bun","Deno"};
         const char* frameworks[]={"Vanilla","React","Next.js"};
-        ImGui::Combo("Runtime",&runtime,runtimes,4);
-        if(runtime) { ImGui::Combo("Framework",&framework,frameworks,3); ImGui::Checkbox("WebGPU export",&webgpu); }
+        if(language<2 && markup==1) {
+            ImGui::Combo("Runtime",&runtime,runtimes,4);
+            if(runtime) { ImGui::Combo("Framework",&framework,frameworks,3); ImGui::Checkbox("WebGPU export",&webgpu); }
+        }
         if(ImGui::Button("Create")) { if(!runtime) framework=0; Create(); }
         ImGui::Separator(); ImGui::TextUnformatted("Open .pineapple project");
         ImGui::InputText("Project file",projectPath.data(),projectPath.size());
@@ -183,7 +192,7 @@ struct Studio {
             auto p=e.path(); ImGui::PushID(Name(p).c_str()); ImGui::TextUnformatted(Name(p.filename()).c_str());
             if(p.extension()==".obj" || p.extension()==".OBJ") {
                 ImGui::SameLine(); if(ImGui::SmallButton("Add to scene")) { Mesh mesh; if(ReadObj(p,mesh)) Add(std::move(mesh),L"Model"); else status="Cannot read OBJ"; }
-            } else if(p.extension()==".bmp" || p.extension()==".BMP") {
+            } else if(p.extension()==".bmp" || p.extension()==".BMP" || p.extension()==".png" || p.extension()==".jpg" || p.extension()==".jpeg") {
                 ImGui::SameLine(); if(ImGui::SmallButton("Add to scene")) { Add(MakePlane(),L"Image"); objects.back().image=fs::relative(p,root); }
             }
             ImGui::PopID();
@@ -228,20 +237,22 @@ struct Studio {
         if(ImGui::Begin("Pineapple Studio",nullptr,flags|ImGuiWindowFlags_NoBackground)) {
             if(ImGui::BeginTabBar("tools")) {
                 if(ImGui::BeginTabItem("Project")) { ProjectPanel(); ImGui::EndTabItem(); }
-                if(ImGui::BeginTabItem("Scene")) { ScenePanel(); ImGui::EndTabItem(); }
+                if(ImGui::BeginTabItem("Scene",nullptr,focusScene?ImGuiTabItemFlags_SetSelected:0)) { focusScene=false; ScenePanel(); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Assets")) { AssetsPanel(); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Code")) { CodePanel(); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Paint")) { PaintPanel(); ImGui::EndTabItem(); }
+                if(ImGui::BeginTabItem("Pineapple Tools")) { if(ImGui::Button("Open tools")) ToggleStudioTools(); ImGui::EndTabItem(); }
                 ImGui::EndTabBar();
             }
         }
         ImGui::End(); ShaderPanel();
+        DrawStudioTools(root,[&](const std::string& s) { previewCode=s; preview=!s.empty(); if(preview) focusScene=true; });
     }
 };
 }
 
 int main(int argc,char** argv) {
-    if(argc>1 && std::string(argv[1])=="--version") { std::cout << "Pineapple Studio 0.2.0\n"; return 0; }
+    if(argc>1 && std::string(argv[1])=="--version") { std::cout << "Pineapple Studio 0.3.0\n"; return 0; }
     try { std::locale::global(std::locale("")); } catch(...) {}
     if(!SDL_Init(SDL_INIT_VIDEO)) { std::cerr << SDL_GetError() << '\n'; return 1; }
     SDL_WindowFlags flags=SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -284,7 +295,7 @@ int main(int argc,char** argv) {
                     if(!running) break;
                     int w=0,h=0; SDL_GetWindowSizeInPixels(window,&w,&h);
                     if(w<=0 || h<=0) { SDL_Delay(50); continue; }
-                    ImGui_ImplWGPU_NewFrame(); ImGui_ImplSDL3_NewFrame(); ImGui::NewFrame();
+                    PrepareStudioTools(); ImGui_ImplWGPU_NewFrame(); ImGui_ImplSDL3_NewFrame(); ImGui::NewFrame();
                     try { studio.Draw(); } catch(const std::exception& e) { studio.status=e.what(); }
                     ImGui::Render();
                     gpu.Render(w,h,studio.viewport,studio.camera,studio.root,studio.objects,studio.selected,

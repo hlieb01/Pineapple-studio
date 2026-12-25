@@ -2,6 +2,8 @@
 #include "project.h"
 #include "editor.h"
 #include "resource.h"
+#include "tools/languages.h"
+#include "textio.h"
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -72,6 +74,11 @@ fs::path PickPath(HWND owner, bool folder)
 void SetCdn(HWND dialog, int provider)
 {
     if (provider == 2) return;
+    if (provider == 3) {
+        SetDlgItemTextW(dialog, IDC_THREE_URL, L"https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js");
+        SetDlgItemTextW(dialog, IDC_PHASER_URL, L"https://cdnjs.cloudflare.com/ajax/libs/phaser/3.90.0/phaser.min.js");
+        return;
+    }
     SetDlgItemTextW(dialog, IDC_THREE_URL, provider == 0
         ? L"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"
         : L"https://unpkg.com/three@0.182.0/build/three.module.js");
@@ -98,11 +105,19 @@ INT_PTR CALLBACK NewDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
         };
         add(IDC_MARKUP, L"HTML");
         add(IDC_MARKUP, L"HTML5 (Canvas)");
+        add(IDC_MARKUP, L"HTM");
+        add(IDC_MARKUP, L"XHTML 1.0");
+        add(IDC_MARKUP, L"HTML 3.2");
+        add(IDC_MARKUP, L"HTML 4.01");
         add(IDC_LANGUAGE, L"TypeScript");
         add(IDC_LANGUAGE, L"JavaScript");
+        add(IDC_LANGUAGE, L"Dart");
+        add(IDC_LANGUAGE, L"ReScript");
+        add(IDC_LANGUAGE, L"Go");
         add(IDC_CDN, L"jsDelivr");
         add(IDC_CDN, L"unpkg");
         add(IDC_CDN, L"Свой адрес");
+        add(IDC_CDN, L"cdnjs");
         add(IDC_PROFILE, L"Вручную");
         add(IDC_PROFILE, L"2D — Phaser");
         add(IDC_PROFILE, L"3D — Three.js");
@@ -141,6 +156,25 @@ INT_PTR CALLBACK NewDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
             ApplyProfile(dialog, static_cast<int>(SendDlgItemMessageW(dialog, IDC_PROFILE, CB_GETCURSEL, 0, 0)));
             return TRUE;
         }
+        if (LOWORD(wParam) == IDC_LANGUAGE && HIWORD(wParam) == CBN_SELCHANGE &&
+            SendDlgItemMessageW(dialog, IDC_LANGUAGE, CB_GETCURSEL, 0, 0) >= 2) {
+            SendDlgItemMessageW(dialog, IDC_MARKUP, CB_SETCURSEL, 1, 0);
+            SendDlgItemMessageW(dialog, IDC_FRAMEWORK, CB_SETCURSEL, 0, 0);
+            SendDlgItemMessageW(dialog, IDC_RUNTIME, CB_SETCURSEL, 0, 0);
+            CheckDlgButton(dialog, IDC_WEBGPU, BST_UNCHECKED);
+            CheckDlgButton(dialog, IDC_THREE, BST_UNCHECKED);
+            CheckDlgButton(dialog, IDC_PHASER, BST_UNCHECKED);
+            CheckDlgButton(dialog, IDC_CUSTOM, BST_UNCHECKED);
+            SendDlgItemMessageW(dialog, IDC_PROFILE, CB_SETCURSEL, 3, 0);
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDC_MARKUP && HIWORD(wParam) == CBN_SELCHANGE &&
+            SendDlgItemMessageW(dialog, IDC_MARKUP, CB_GETCURSEL, 0, 0) != 1) {
+            SendDlgItemMessageW(dialog, IDC_FRAMEWORK, CB_SETCURSEL, 0, 0);
+            SendDlgItemMessageW(dialog, IDC_RUNTIME, CB_SETCURSEL, 0, 0);
+            SendDlgItemMessageW(dialog, IDC_LANGUAGE, CB_SETCURSEL, 0, 0);
+            CheckDlgButton(dialog, IDC_WEBGPU, BST_UNCHECKED);
+        }
         if (((LOWORD(wParam) == IDC_THREE || LOWORD(wParam) == IDC_PHASER) && HIWORD(wParam) == BN_CLICKED) ||
             (LOWORD(wParam) == IDC_MARKUP && HIWORD(wParam) == CBN_SELCHANGE)) {
             SendDlgItemMessageW(dialog, IDC_PROFILE, CB_SETCURSEL, 0, 0);
@@ -159,13 +193,19 @@ INT_PTR CALLBACK NewDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
             auto* result = reinterpret_cast<NewResult*>(GetWindowLongPtrW(dialog, DWLP_USER));
             ProjectSettings settings;
             settings.name = Text(dialog, IDC_NAME);
-            settings.html5 = SendDlgItemMessageW(dialog, IDC_MARKUP, CB_GETCURSEL, 0, 0) == 1;
-            settings.typescript = SendDlgItemMessageW(dialog, IDC_LANGUAGE, CB_GETCURSEL, 0, 0) == 0;
+            const char* markups[]={"html","html5","htm","xhtml","html3","html4"};
+            const char* languages[]={"typescript","javascript","dart","rescript","go"};
+            int mi=(int)SendDlgItemMessageW(dialog, IDC_MARKUP, CB_GETCURSEL, 0, 0);
+            int li=(int)SendDlgItemMessageW(dialog, IDC_LANGUAGE, CB_GETCURSEL, 0, 0);
+            settings.markup=markups[mi>=0 && mi<6?mi:1];
+            settings.language=languages[li>=0 && li<5?li:0];
+            settings.html5=settings.markup=="html5";
+            settings.typescript=li==0;
             settings.framework = (int)SendDlgItemMessageW(dialog, IDC_FRAMEWORK, CB_GETCURSEL, 0, 0);
             settings.runtime = (int)SendDlgItemMessageW(dialog, IDC_RUNTIME, CB_GETCURSEL, 0, 0);
             settings.webgpu = IsDlgButtonChecked(dialog, IDC_WEBGPU) == BST_CHECKED;
             if ((settings.framework || settings.webgpu) && settings.runtime == 0) settings.runtime = 1;
-            if (settings.framework || settings.webgpu) settings.html5 = true;
+            if (settings.framework || settings.webgpu) { settings.html5 = true; settings.markup="html5"; }
             if (IsDlgButtonChecked(dialog, IDC_THREE) == BST_CHECKED) {
                 settings.threeUrl = Text(dialog, IDC_THREE_URL);
                 if (settings.threeUrl.empty()) {
@@ -218,8 +258,8 @@ void DisplayProject(LauncherState& state)
 {
     const auto& s = state.settings;
     std::wstring info = L"Проект: " + s.name + L"\r\n" + state.file.wstring() +
-        L"\r\n" + (s.html5 ? L"HTML5" : L"HTML") + L"  /  " +
-        (s.typescript ? L"TypeScript" : L"JavaScript") +
+        L"\r\n" + FromUtf8(MarkupName(s)) + L"  /  " +
+        FromUtf8(s.language.empty()?(s.typescript?"TypeScript":"JavaScript"):s.language) +
         L"\r\nThree.js: " + (s.threeUrl.empty() ? L"выключен" : s.threeUrl) +
         L"\r\nPhaser: " + (s.phaserUrl.empty() ? L"выключен" : s.phaserUrl) +
         L"\r\nСвоя библиотека: " + (s.customUrl.empty() ? L"выключена" : s.customUrl) +
@@ -294,7 +334,7 @@ LRESULT CALLBACK LauncherProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         }
         if (LOWORD(wParam) == kPreview && !state->file.empty()) {
             fs::path root = state->file.parent_path();
-            fs::path index = fs::exists(root / L"pineapple-run.cmd") ? root / L"pineapple-run.cmd" : root / L"index.html";
+            fs::path index = fs::exists(root / L"pineapple-run.cmd") ? root / L"pineapple-run.cmd" : root / MarkupFile(state->settings);
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", index.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
                 MessageBoxW(window, L"Не удалось открыть index.html.", L"Pineapple-1x", MB_OK | MB_ICONWARNING);
             return 0;

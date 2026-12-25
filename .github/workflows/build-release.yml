@@ -46,12 +46,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path build/Release/Pineapple1x.exe,build/Release/wgpu_native.dll,licenses -DestinationPath Pineapple-Studio-${{ matrix.package }}.zip
+          Compress-Archive -Path build/Release/Pineapple1x.exe,build/Release/PineappleCLI.exe,build/Release/PineappleDebugConsole.exe,build/Release/wgpu_native.dll,licenses -DestinationPath Pineapple-Studio-${{ matrix.package }}.zip
       - name: Package Linux
         if: runner.os == 'Linux'
         run: |
           mkdir -p package/Pineapple-Studio
-          cp build/Pineapple1x build/libwgpu_native.so build/avatar.bmp package/Pineapple-Studio/
+          cp build/Pineapple1x build/PineappleCLI build/PineappleDebugConsole build/libwgpu_native.so build/avatar.bmp package/Pineapple-Studio/
           cp -R licenses package/Pineapple-Studio/
           build/Pineapple1x --version
           tar -czf Pineapple-Studio-${{ matrix.package }}.tar.gz -C package Pineapple-Studio
@@ -59,6 +59,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp -R licenses build/Pineapple1x.app/Contents/Resources/
+          cp build/PineappleCLI build/PineappleDebugConsole build/Pineapple1x.app/Contents/MacOS/
           build/Pineapple1x.app/Contents/MacOS/Pineapple1x --version
           ditto -c -k --sequesterRsrc --keepParent build/Pineapple1x.app Pineapple-Studio-${{ matrix.package }}.zip
       - uses: actions/upload-artifact@v4
@@ -84,8 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: v0.2.${{ github.run_number }}
+          TAG: v0.3.${{ github.run_number }}
         run: |
+          (cd packages && sha256sum *.zip *.tar.gz > SHA256SUMS.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" packages/* --clobber
           else

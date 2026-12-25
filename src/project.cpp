@@ -1,6 +1,7 @@
 #include "project.h"
 #include "webstack.h"
 #include "kit.h"
+#include "tools/languages.h"
 #include "textio.h"
 #include <algorithm>
 #include <cwctype>
@@ -82,6 +83,12 @@ std::string Loader(const ProjectSettings& s)
 
 std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs::path& projectFile)
 {
+    const auto markup=MarkupName(s);
+    if(markup!="html5" && markup!="html" && markup!="htm" && markup!="xhtml" && markup!="html3" && markup!="html4")
+        return L"Неизвестная разметка.";
+    if((!s.language.empty() && s.language!="javascript" && s.language!="typescript" && !ExtraLanguage(s.language)) ||
+       (ExtraLanguage(s.language) && (s.framework || s.webgpu || markup!="html5")))
+        return L"Для Dart, Go и ReScript выберите HTML5 без веб-фреймворка и WebGPU.";
     if (s.name.empty() || s.name.size() > 80 || s.name == L"." || s.name == L".." ||
         s.name.back() == L'.' || s.name.back() == L' ' ||
         s.name.find_first_of(L"<>:\"/\\|?*") != std::wstring::npos ||
@@ -91,7 +98,7 @@ std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs:
         s.customType < 0 || s.customType > 2)
         return L"Адреса CDN должны начинаться с https:// и не содержать пробелов или кавычек.";
     if (s.runtime < 0 || s.runtime > 3 || s.framework < 0 || s.framework > 2 ||
-        ((s.framework || s.webgpu) && (!s.runtime || !s.html5)))
+        (s.runtime && markup!="html5") || ((s.framework || s.webgpu) && (!s.runtime || markup!="html5")))
         return L"Некорректные настройки веб-проекта.";
     try {
         if (!fs::is_directory(parent)) return L"Выберите существующую папку проектов.";
@@ -99,7 +106,9 @@ std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs:
         if (!fs::create_directory(root)) return L"Папка с таким именем уже существует.";
         fs::create_directory(root / L"src");
         if (!WriteGameKit(root)) throw std::runtime_error("Game API unavailable");
-        if (s.runtime || s.framework || s.webgpu) {
+        if (ExtraLanguage(s.language)) {
+            WriteLanguageProject(root,s);
+        } else if (s.runtime || s.framework || s.webgpu) {
             if (!CreateWebStack(root, s, Loader(s))) throw std::runtime_error("Web stack generation failed");
         } else {
         std::string html = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n";
@@ -113,7 +122,7 @@ std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs:
         if (s.html5) html += "<canvas id=\"game\" width=\"1280\" height=\"720\"></canvas>\n";
         html += "<script src=\"src/pineapple-loader.js\"></script>\n";
         html += "<script src=\"" + std::string(s.typescript ? "dist/main.js" : "src/main.js") + "\"></script>\n</body>\n</html>\n";
-        Write(root / L"index.html", html);
+        Write(root / MarkupFile(s), FormatMarkup(html,s));
         Write(root / L"src" / L"pineapple-loader.js", Loader(s));
         std::string source = s.html5 && (!s.threeUrl.empty() || !s.phaserUrl.empty())
             ? "const canvas = document.querySelector(\"canvas\");\n"
@@ -149,11 +158,12 @@ std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs:
         }
         }
         std::ostringstream meta;
-        meta << "PINEAPPLE 3\n" << std::quoted(Utf8(s.name)) << '\n'
+        meta << "PINEAPPLE 4\n" << std::quoted(Utf8(s.name)) << '\n'
              << s.html5 << ' ' << s.typescript << '\n'
              << std::quoted(Utf8(s.threeUrl)) << '\n' << std::quoted(Utf8(s.phaserUrl)) << '\n'
              << std::quoted(Utf8(s.customUrl)) << ' ' << s.customType << '\n'
-             << s.runtime << ' ' << s.framework << ' ' << s.webgpu << '\n';
+             << s.runtime << ' ' << s.framework << ' ' << s.webgpu << '\n'
+             << std::quoted(markup) << ' ' << std::quoted(s.language) << '\n';
         projectFile = root / (s.name + L".pineapple");
         Write(projectFile, meta.str());
         return {};
@@ -169,22 +179,24 @@ std::wstring LoadProject(const fs::path& path, ProjectSettings& settings)
         std::string header, name, three, phaser, custom;
         int html5, typescript, customType = 0, runtime = 0, framework = 0, webgpu = 0;
         std::getline(file, header);
-        if ((header != "PINEAPPLE 1" && header != "PINEAPPLE 2" && header != "PINEAPPLE 3") ||
+        if ((header != "PINEAPPLE 1" && header != "PINEAPPLE 2" && header != "PINEAPPLE 3" && header != "PINEAPPLE 4") ||
             !(file >> std::quoted(name) >> html5 >> typescript >> std::quoted(three) >> std::quoted(phaser)) ||
             (html5 != 0 && html5 != 1) || (typescript != 0 && typescript != 1))
             return L"Неверный или неподдерживаемый файл проекта.";
         if (header != "PINEAPPLE 1" &&
             (!(file >> std::quoted(custom) >> customType) || customType < 0 || customType > 2))
             return L"Некорректные настройки библиотеки.";
-        if (header == "PINEAPPLE 3" &&
+        if ((header == "PINEAPPLE 3" || header == "PINEAPPLE 4") &&
             (!(file >> runtime >> framework >> webgpu) || runtime < 0 || runtime > 3 ||
              framework < 0 || framework > 2 || webgpu < 0 || webgpu > 1))
             return L"Некорректные настройки веб-стека.";
         ProjectSettings loaded{Wide(name), html5 != 0, typescript != 0, Wide(three), Wide(phaser), Wide(custom), customType,
                                runtime, framework, webgpu != 0};
+        if(header=="PINEAPPLE 4" && !(file >> std::quoted(loaded.markup) >> std::quoted(loaded.language)))
+            return L"Некорректные настройки языка или разметки.";
         if (!ValidUrl(loaded.threeUrl) || !ValidUrl(loaded.phaserUrl) || !ValidUrl(loaded.customUrl))
             return L"Некорректный адрес CDN в проекте.";
-        if (!fs::is_regular_file(path.parent_path() / L"index.html") &&
+        if (!fs::is_regular_file(path.parent_path() / MarkupFile(loaded)) &&
             !(loaded.framework == 2 && fs::is_regular_file(path.parent_path() / L"app" /
                (loaded.typescript ? L"page.tsx" : L"page.jsx"))))
             return L"Рядом с файлом проекта отсутствует index.html.";

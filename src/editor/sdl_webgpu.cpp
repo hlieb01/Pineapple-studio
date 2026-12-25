@@ -1,6 +1,7 @@
 #include "sdl_webgpu.h"
 #include "gpu_preview.h"
 #include "paint.h"
+#include "textures/image.h"
 #include "textio.h"
 #include <imgui_impl_wgpu.h>
 #include <algorithm>
@@ -145,7 +146,7 @@ struct SdlWebGpu::Impl {
     WGPUBindGroup ImageGroup(const std::filesystem::path& file,WGPURenderPipeline pipeline) {
         std::error_code ec; auto modified=std::filesystem::last_write_time(file,ec); if(ec) return nullptr;
         auto it=images.find(file); if(it!=images.end() && it->second.modified==modified) return it->second.group;
-        PaintImage bitmap; if(!bitmap.Load(file)) return nullptr;
+        PaintImage bitmap; if(!ReadTexture(file,bitmap.width,bitmap.height,bitmap.pixels)) return nullptr;
         if(it!=images.end()) { it->second.Release(); images.erase(it); }
         Image image{}; image.modified=modified;
         WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;

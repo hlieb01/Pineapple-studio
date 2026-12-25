@@ -3,6 +3,7 @@
 #include "gpu_preview.h"
 #include "textio.h"
 #include "resource.h"
+#include "studio_tools.h"
 #include <imgui.h>
 #include <imgui_impl_win32.h>
 #include <imgui_impl_wgpu.h>
@@ -23,6 +24,7 @@ struct ImGuiStudio::Impl {
     std::function<std::string()> loadShader;
     std::function<void(const std::string&)> saveShader;
     std::unique_ptr<EditorWebGpuRenderer> renderer;
+    std::filesystem::path projectRoot;
     HWND window=nullptr;
     bool initialized=false,vertices=false,shaderWindow=false,shaderPreview=false,demo=false;
     int vertex=0;
@@ -66,6 +68,7 @@ struct ImGuiStudio::Impl {
     }
     bool Open(HWND owner,const std::filesystem::path& root) {
         if(window) { SetForegroundWindow(window); return true; }
+        projectRoot=root;
         WNDCLASSW wc{}; wc.lpfnWndProc=Proc; wc.hInstance=GetModuleHandleW(nullptr);
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.hIcon=LoadIconW(wc.hInstance,MAKEINTRESOURCEW(IDI_APP_ICON));
@@ -171,7 +174,7 @@ struct ImGuiStudio::Impl {
             if(edit) { v={pos[0],pos[1],pos[2]}; changed(); }
         }
         if(!o.shader.empty()) ImGui::TextWrapped("WGSL: %s",ToUtf8(o.shader.wstring()).c_str());
-        if(!o.image.empty()) ImGui::TextWrapped("BMP: %s",ToUtf8(o.image.wstring()).c_str());
+        if(!o.image.empty()) ImGui::TextWrapped("Image: %s",ToUtf8(o.image.wstring()).c_str());
         if(ImGui::Button("Назначить WGSL")) action(StudioAction::Shader);
     }
     void ShaderEditor() {
@@ -189,7 +192,7 @@ struct ImGuiStudio::Impl {
     }
     void Draw() {
         if(!initialized || !window || IsIconic(window)) return;
-        ImGui_ImplWGPU_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
+        PrepareStudioTools(); ImGui_ImplWGPU_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         auto* main=ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(main->WorkPos); ImGui::SetNextWindowSize(main->WorkSize);
         auto flags=ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
@@ -220,6 +223,7 @@ struct ImGuiStudio::Impl {
             ImGui::SameLine(); if(ImGui::Button("Удалить")) action(StudioAction::Delete);
             ImGui::SameLine(); if(ImGui::Button("WGSL")) shaderWindow=!shaderWindow;
             ImGui::SameLine(); if(ImGui::Button("Инструменты")) action(StudioAction::Tools);
+            ImGui::SameLine(); if(ImGui::Button("Pineapple Tools")) ToggleStudioTools();
             ImGui::SameLine();
             if(ImGui::Checkbox("WGSL preview",&shaderPreview)) {
                 previewSource=shaderPreview?shaderBuffer.data():"";
@@ -252,6 +256,7 @@ struct ImGuiStudio::Impl {
             ImGui::EndChild();
         }
         ImGui::End(); ShaderEditor(); if(demo) ImGui::ShowDemoWindow(&demo);
+        DrawStudioTools(projectRoot,[&](const std::string& s) { previewSource=s; shaderPreview=!s.empty(); });
         ImGui::Render();
         renderer->Render(viewport,camera,objects,selected,shaderPreview?previewSource:"",ImGui::GetDrawData());
     }
