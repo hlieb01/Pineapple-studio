@@ -33,6 +33,11 @@ FetchContent_MakeAvailable(wgpu_native)
 FetchContent_Declare(dear_imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git
     GIT_TAG v1.92.9b GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(dear_imgui)
+if(APPLE)
+    # The WebGPU backend includes Cocoa helpers written in Objective-C++.
+    enable_language(OBJCXX)
+    set_source_files_properties("${dear_imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp" PROPERTIES LANGUAGE OBJCXX)
+endif()
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
