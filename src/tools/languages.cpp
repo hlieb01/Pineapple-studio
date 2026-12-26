@@ -1,4 +1,5 @@
 #include "tools/languages.h"
+#include "tools/language_catalog.h"
 #include "textio.h"
 #include <stdexcept>
 
@@ -41,9 +42,17 @@ std::string FormatMarkup(std::string html,const ProjectSettings& s) {
     }
     return html;
 }
-bool ExtraLanguage(const std::string& l) { return l=="dart" || l=="go" || l=="rescript"; }
+bool ExtraLanguage(const std::string& l) {
+    if(l=="dart" || l=="go" || l=="rescript") return true;
+    for(const auto& info:ExtendedLanguages()) if(l==info.name) return true;
+    return false;
+}
 void WriteLanguageProject(const fs::path& root,const ProjectSettings& s) {
     auto lang=s.language;
+    for(const auto& info:ExtendedLanguages()) if(lang==info.name) {
+        WriteExtendedProject(root,s);
+        return;
+    }
     std::string html="<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>"+EscapeHtml(ToUtf8(s.name))+"</title></head>\n<body style=\"background:#000;color:#fff\"><div id=\"app\"></div>\n";
     if(lang=="go") html+="<script src=\"dist/wasm_exec.js\"></script><script src=\"dist/go-loader.js\"></script>\n";
     else if(lang=="rescript") html+="<script type=\"module\" src=\"Code/Main.res.js\"></script>\n";

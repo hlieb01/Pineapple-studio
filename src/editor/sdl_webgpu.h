@@ -1,12 +1,13 @@
 #pragma once
 #include "scene.h"
+#include "layout_camera.h"
 #include <SDL3/SDL.h>
 #include <webgpu/webgpu.h>
 #include <memory>
 
 struct ImDrawData;
 struct StudioViewport { float x=0,y=0,width=0,height=0; };
-struct StudioCamera { double yaw=.55,pitch=.38,zoom=1; };
+struct StudioCamera { double yaw=.55,pitch=.38,zoom=1; LayoutCamera layout; };
 
 class SdlWebGpu {
 public:

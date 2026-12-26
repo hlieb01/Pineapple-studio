@@ -2,6 +2,7 @@
 #include "webstack.h"
 #include "kit.h"
 #include "tools/languages.h"
+#include "tools/language_catalog.h"
 #include "textio.h"
 #include <algorithm>
 #include <cwctype>
@@ -87,8 +88,13 @@ std::wstring CreateProject(const fs::path& parent, const ProjectSettings& s, fs:
     if(markup!="html5" && markup!="html" && markup!="htm" && markup!="xhtml" && markup!="html3" && markup!="html4")
         return L"Неизвестная разметка.";
     if((!s.language.empty() && s.language!="javascript" && s.language!="typescript" && !ExtraLanguage(s.language)) ||
-       (ExtraLanguage(s.language) && (s.framework || s.webgpu || markup!="html5")))
-        return L"Для Dart, Go и ReScript выберите HTML5 без веб-фреймворка и WebGPU.";
+       (ExtraLanguage(s.language) && (s.runtime || s.framework || s.webgpu || markup!="html5" ||
+                                     !s.threeUrl.empty() || !s.phaserUrl.empty() || !s.customUrl.empty())))
+        return L"Для этого языка выберите HTML5 без веб-фреймворка и WebGPU.";
+    if(ExtraLanguage(s.language)) {
+        const auto* info=FindLanguage(s.language);
+        if(info && !ValidateLanguageRuntime(s.language,info->runtime).empty()) return L"Несовместимая среда выполнения.";
+    }
     if (s.name.empty() || s.name.size() > 80 || s.name == L"." || s.name == L".." ||
         s.name.back() == L'.' || s.name.back() == L' ' ||
         s.name.find_first_of(L"<>:\"/\\|?*") != std::wstring::npos ||

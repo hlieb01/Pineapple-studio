@@ -675,7 +675,7 @@ HMENU EditorMenu() {
     group(L"Шейдер",{{L"Новый WGSL",NewShader}});
 #ifdef PINEAPPLE_WITH_IMGUI
     HMENU studio=CreatePopupMenu();
-    AppendMenuW(studio,MF_STRING,3300,L"Открыть ImGui Studio");
+    AppendMenuW(studio,MF_STRING,3300,L"Открыть Scene Layout Maker");
     AppendMenuW(bar,MF_POPUP,(UINT_PTR)studio,L"ImGui");
 #endif
     return bar;

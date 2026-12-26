@@ -1,10 +1,13 @@
 #include "editor/sdl_webgpu.h"
 #include "project.h"
+#include "tools/language_catalog.h"
+#include "editor/ui/mini_ide.h"
 #include "scene.h"
 #include "paint.h"
 #include "gpu_preview.h"
 #include "textio.h"
 #include "studio_tools.h"
+#include "editor/sdl_layout_window.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <imgui.h>
@@ -29,6 +32,8 @@ std::string Name(const fs::path& p) { return p.u8string(); }
 struct Studio {
     fs::path root,project,sceneFile,editFile;
     std::vector<SceneObject> objects;
+    std::vector<std::vector<SceneObject>> history;
+    bool openLayout=false;
     int selected=-1,vertex=0;
     bool vertices=false,shaderWindow=false,preview=false,focusScene=false;
     StudioCamera camera;
@@ -50,13 +55,13 @@ struct Studio {
         if(!err.empty()) { status=ToUtf8(err); return; }
         project=file; root=file.parent_path(); sceneFile=root/"scene.pine-scene";
         Put(projectPath,Name(file)); Put(scenePath,Name(sceneFile));
-        objects.clear(); selected=-1; editFile.clear(); preview=false;
+        objects.clear(); history.clear(); selected=-1; editFile.clear(); preview=false;
         if(fs::exists(sceneFile)) ReadScene(sceneFile,objects);
         if(!objects.empty()) selected=0;
         status="Project opened";
     }
     void Create() {
-        const char* languages[]={"typescript","javascript","dart","rescript","go"};
+        const auto& languages=ProjectLanguages();
         const char* markups[]={"html","html5","htm","xhtml","html3","html4"};
         ProjectSettings s; s.name=FromUtf8(projectName.data()); s.typescript=language==0;
         s.language=languages[language]; s.markup=markups[markup]; s.html5=markup==1;
@@ -74,13 +79,25 @@ struct Studio {
         if(sceneFile.empty()) sceneFile=root/"scene.pine-scene";
         status=SaveScene(sceneFile,objects)?"Scene saved":"Cannot save scene";
     }
+    void Remember() {
+        if(history.size()>=40) history.erase(history.begin());
+        history.push_back(objects);
+    }
+    void Undo() {
+        if(history.empty()) { status="Nothing to undo"; return; }
+        objects=std::move(history.back()); history.pop_back();
+        selected=objects.empty()?-1:std::clamp(selected,0,(int)objects.size()-1); status="Scene change undone";
+    }
     void ProjectPanel() {
         ImGui::TextUnformatted("Create project");
         ImGui::InputText("Parent folder",folder.data(),folder.size());
         ImGui::InputText("Name",projectName.data(),projectName.size());
-        const char* languages[]={"TypeScript","JavaScript","Dart","ReScript","Go"};
+        std::vector<std::string> labels;
+        for(const auto& name:ProjectLanguages()) labels.push_back(LanguageLabel(name));
+        std::vector<const char*> languages;
+        for(const auto& label:labels) languages.push_back(label.c_str());
         const char* markups[]={"HTML","HTML5","HTM","XHTML 1.0","HTML 3.2","HTML 4.01"};
-        if(ImGui::Combo("Language",&language,languages,5) && language>=2) { markup=1; runtime=framework=0; webgpu=false; }
+        if(ImGui::Combo("Language",&language,languages.data(),(int)languages.size()) && language>=2) { markup=1; runtime=framework=0; webgpu=false; }
         if(ImGui::Combo("Markup",&markup,markups,6) && markup!=1) { runtime=framework=0; webgpu=false; }
         const char* runtimes[]={"Browser","Node.js","Bun","Deno"};
         const char* frameworks[]={"Vanilla","React","Next.js"};
@@ -102,6 +119,8 @@ struct Studio {
     }
     void ScenePanel() {
         if(root.empty()) { ImGui::TextUnformatted("Open a project first"); return; }
+        if(ImGui::Button("Open Scene Layout Maker")) openLayout=true;
+        ImGui::Separator();
         if(ImGui::Button("Cube")) Add(MakeCube(),L"Cube");
         ImGui::SameLine(); if(ImGui::Button("Sphere")) Add(MakeSphere(),L"Sphere");
         ImGui::SameLine(); if(ImGui::Button("Plane")) Add(MakePlane(),L"Plane");
@@ -207,7 +226,7 @@ struct Studio {
         }
         ImGui::SameLine(); if(ImGui::Button("Save file") && !editFile.empty()) status=WriteText(editFile,code.data())?"File saved":"Cannot save file";
         if(!editFile.empty()) ImGui::TextUnformatted(Name(editFile).c_str());
-        ImGui::InputTextMultiline("##code",code.data(),code.size(),ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput);
+        DrawCodeEditor(code.data(),code.size());
     }
     void PaintPanel() {
         if(root.empty()) return;
@@ -252,7 +271,7 @@ struct Studio {
 }
 
 int main(int argc,char** argv) {
-    if(argc>1 && std::string(argv[1])=="--version") { std::cout << "Pineapple Studio 0.3.0\n"; return 0; }
+    if(argc>1 && std::string(argv[1])=="--version") { std::cout << "Pineapple Studio 0.5.0\n"; return 0; }
     try { std::locale::global(std::locale("")); } catch(...) {}
     if(!SDL_Init(SDL_INIT_VIDEO)) { std::cerr << SDL_GetError() << '\n'; return 1; }
     SDL_WindowFlags flags=SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -285,10 +304,12 @@ int main(int argc,char** argv) {
             if(!renderer) { std::cerr << "Cannot initialize ImGui\n"; result=1; }
             else {
                 Studio studio;
+                SdlLayoutWindow layout;
                 if(argc>1) { try { studio.Open(Path(argv[1])); } catch(const std::exception& e) { studio.status=e.what(); } }
                 bool running=true;
                 while(running) {
                     SDL_Event event; while(SDL_PollEvent(&event)) {
+                        if(layout.Process(event)) continue;
                         ImGui_ImplSDL3_ProcessEvent(&event);
                         if(event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) running=false;
                     }
@@ -300,8 +321,19 @@ int main(int argc,char** argv) {
                     ImGui::Render();
                     gpu.Render(w,h,studio.viewport,studio.camera,studio.root,studio.objects,studio.selected,
                         studio.preview?studio.previewCode:"",ImGui::GetDrawData());
+                    if(studio.openLayout) {
+                        studio.openLayout=false; std::string error;
+                        if(!layout.Open(error)) studio.status=error;
+                    }
+                    SceneLayoutActions actions;
+                    actions.remember=[&]{studio.Remember();}; actions.changed=[&]{studio.status="Scene modified";};
+                    actions.save=[&]{studio.SaveSceneNow();}; actions.undo=[&]{studio.Undo();};
+                    actions.tools=[]{ToggleStudioTools();};
+                    actions.shader=[&]{studio.shaderWindow=true;SDL_RaiseWindow(window);};
+                    layout.Render(studio.root,studio.objects,studio.selected,actions,studio.preview?studio.previewCode:"");
                     SDL_Delay(1);
                 }
+                layout.Close();
                 ImGui_ImplWGPU_Shutdown();
             }
             if(platform) ImGui_ImplSDL3_Shutdown(); ImGui::DestroyContext();

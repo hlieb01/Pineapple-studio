@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr const char* PineappleUiData = R"PINEUI(@PINEAPPLE_UI_SOURCE@)PINEUI";

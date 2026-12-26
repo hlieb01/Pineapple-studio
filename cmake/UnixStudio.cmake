@@ -67,7 +67,7 @@ add_library(pineapple_imgui STATIC
 target_include_directories(pineapple_imgui PUBLIC ${dear_imgui_SOURCE_DIR} ${dear_imgui_SOURCE_DIR}/backends)
 target_compile_definitions(pineapple_imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
 target_link_libraries(pineapple_imgui PUBLIC pineapple_webgpu SDL3::SDL3-static)
-add_executable(Pineapple1x src/editor/ui/sdl_studio.cpp src/editor/sdl_webgpu.cpp ${PINEAPPLE_COMMON})
+add_executable(Pineapple1x src/editor/ui/sdl_studio.cpp src/editor/sdl_webgpu.cpp src/editor/sdl_layout_window.cpp ${PINEAPPLE_COMMON})
 target_compile_features(Pineapple1x PRIVATE cxx_std_17)
 target_include_directories(Pineapple1x PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(Pineapple1x PRIVATE pineapple_imgui)

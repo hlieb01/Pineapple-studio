@@ -6,6 +6,8 @@
 #include "textures/image.h"
 #include "tools/dependencies.h"
 #include "tools/commands.h"
+#include "tools/language_catalog.h"
+#include "ui_layout.h"
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -24,15 +26,25 @@ int main(int argc,char** argv) {
         auto json=ParseJson5("{ // comment\n name:'Pineapple', count:0x10, list:[true, 'x',], }");
         CHECK(json.At("name").String()=="Pineapple" && json.At("count").Number()==16);
         CHECK(ParseJson5(WriteJson5(json)).At("list").Items().size()==2);
-        const char* languages[]={"js","ts","go","rescript"};
-        const char* extensions[]={".paljs",".palts",".palgo",".palrescr"};
-        for(int i=0;i<4;++i) {
-            auto folder=root/("pkg"+std::to_string(i)), archive=root/("pkg"+std::to_string(i)+extensions[i]);
+        UiLayout ui; UiElement button; button.type="button"; button.anchor="bottom-right"; button.x=-200; button.y=-90;
+        ui.elements.push_back(button); auto restored=ReadUiLayout(SaveUiLayout(ui));
+        CHECK(restored.elements.size()==1 && restored.elements[0].anchor=="bottom-right");
+        float ax=0,ay=0; UiAnchor(restored.elements[0].anchor,1280,720,ax,ay);
+        CHECK(ax==1280 && ay==720);
+        CHECK(!ValidateLanguageRuntime("go","deno").empty());
+        CHECK(!ValidateLanguageRuntime("dart","javascript",true).empty());
+        CHECK(ValidateLanguageRuntime("rust","wasm").empty());
+        int i=0;
+        for(const auto& language:LanguageCatalog()) {
+            if(!*language.packageExtension) continue;
+            auto folder=root/("pkg"+std::to_string(i)), archive=root/("pkg"+std::to_string(i)+language.packageExtension);
             auto unpacked=root/("unpacked"+std::to_string(i));
-            InitPal(folder,languages[i]); PackPal(folder,archive);
+            InitPal(folder,language.name); PackPal(folder,archive);
             CHECK(!InspectPal(archive).empty()); UnpackPal(archive,unpacked);
             CHECK(ReadText(folder/"manifest.json5")==ReadText(unpacked/"manifest.json5"));
+            CHECK(ParseJson5(ReadText(folder/"manifest.json5")).At("runtime").String()==language.runtime);
             CHECK(fs::is_directory(unpacked/"ASsembly") && fs::is_directory(unpacked/"prefabs"));
+            ++i;
         }
         auto g=ReadGraph(SaveGraph(DefaultGraph()));
         CHECK(GraphWgsl(g).find("fs_main")!=std::string::npos);
@@ -52,12 +64,20 @@ int main(int argc,char** argv) {
         CHECK(LoadLibraries(p).size()==3 && fs::exists(p/"package.json"));
         CHECK(ParseJson5(ReadText(p/"package.json")).At("dependencies").At("three").String()=="0.182.0");
         RemoveLibrary(p,2); CHECK(LoadLibraries(p).size()==2);
+        CHECK(WriteText(p/"local.js","console.log('local');\n"));
+        AddLibrary(p,{"local","local","local.js","script"});
+        CHECK(fs::is_regular_file(p/"pineapple-libs"/"library-0.js"));
+        CHECK(LoadLibraries(p).size()==3);
         CHECK(RunPineappleCommand(SplitCommand("deps list"),p).find("three")!=std::string::npos);
-        for(auto language:{"dart","go","rescript"}) {
+        for(const auto& language:ProjectLanguages()) {
+            if(language=="typescript" || language=="javascript") continue;
             ProjectSettings extra; extra.name=FromUtf8(language); extra.language=language;
             CHECK(CreateProject(project,extra,file).empty());
             CHECK(LoadProject(file,loaded).empty() && loaded.language==language);
             CHECK(fs::exists(file.parent_path()/"tools/build-language.mjs"));
+            CHECK(ParseJson5(ReadText(file.parent_path()/"package.json")).At("scripts").At("build").String().size()>0);
+            if(auto info=FindLanguage(language); info && *info->packageExtension)
+                CHECK(fs::is_regular_file(file.parent_path()/info->entry));
         }
         std::cout << "Studio tools checks passed.\n";
         return 0;

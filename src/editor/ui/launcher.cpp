@@ -3,6 +3,7 @@
 #include "editor.h"
 #include "resource.h"
 #include "tools/languages.h"
+#include "tools/language_catalog.h"
 #include "textio.h"
 #include <shobjidl.h>
 #include <shlobj.h>
@@ -109,11 +110,10 @@ INT_PTR CALLBACK NewDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
         add(IDC_MARKUP, L"XHTML 1.0");
         add(IDC_MARKUP, L"HTML 3.2");
         add(IDC_MARKUP, L"HTML 4.01");
-        add(IDC_LANGUAGE, L"TypeScript");
-        add(IDC_LANGUAGE, L"JavaScript");
-        add(IDC_LANGUAGE, L"Dart");
-        add(IDC_LANGUAGE, L"ReScript");
-        add(IDC_LANGUAGE, L"Go");
+        for(const auto& language:ProjectLanguages()) {
+            auto label=FromUtf8(LanguageLabel(language));
+            add(IDC_LANGUAGE,label.c_str());
+        }
         add(IDC_CDN, L"jsDelivr");
         add(IDC_CDN, L"unpkg");
         add(IDC_CDN, L"Свой адрес");
@@ -194,11 +194,11 @@ INT_PTR CALLBACK NewDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
             ProjectSettings settings;
             settings.name = Text(dialog, IDC_NAME);
             const char* markups[]={"html","html5","htm","xhtml","html3","html4"};
-            const char* languages[]={"typescript","javascript","dart","rescript","go"};
+            const auto& languages=ProjectLanguages();
             int mi=(int)SendDlgItemMessageW(dialog, IDC_MARKUP, CB_GETCURSEL, 0, 0);
             int li=(int)SendDlgItemMessageW(dialog, IDC_LANGUAGE, CB_GETCURSEL, 0, 0);
             settings.markup=markups[mi>=0 && mi<6?mi:1];
-            settings.language=languages[li>=0 && li<5?li:0];
+            settings.language=languages[li>=0 && (size_t)li<languages.size()?li:0];
             settings.html5=settings.markup=="html5";
             settings.typescript=li==0;
             settings.framework = (int)SendDlgItemMessageW(dialog, IDC_FRAMEWORK, CB_GETCURSEL, 0, 0);

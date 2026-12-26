@@ -1,5 +1,6 @@
 #pragma once
 #include "scene.h"
+#include "layout_camera.h"
 #include <windows.h>
 #include <webgpu/webgpu.h>
 #include <memory>
@@ -7,7 +8,7 @@
 
 struct ImDrawData;
 struct EditorViewport { float x=0,y=0,width=0,height=0; };
-struct EditorCamera { double yaw=.55,pitch=.38,zoom=1; };
+struct EditorCamera { double yaw=.55,pitch=.38,zoom=1; LayoutCamera layout; };
 
 // Owns the single WebGPU device and surface used by both scene and UI.
 class EditorWebGpuRenderer {

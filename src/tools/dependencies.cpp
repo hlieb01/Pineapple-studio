@@ -18,10 +18,11 @@ std::string Version(const std::string& spec) {
 }
 void Check(const LibraryEntry& e) {
     Need(!e.name.empty(),"Library name is required");
-    if(e.source=="cdn") {
-        Need(e.location.rfind("https://",0)==0 && e.location.size()>8 &&
+    if(e.source=="cdn" || e.source=="local") {
+        if(e.source=="cdn") Need(e.location.rfind("https://",0)==0 && e.location.size()>8 &&
              std::none_of(e.location.begin(),e.location.end(),[](unsigned char c){return c<=32 || c=='"' || c=='\'' || c=='\\';}),"Use a direct HTTPS URL");
-        Need(e.format=="script" || e.format=="module" || e.format=="css" || e.format=="wasm","Unknown CDN format");
+        else Need(!e.location.empty(),"Choose a local library file");
+        Need(e.format=="script" || e.format=="module" || e.format=="css" || e.format=="wasm","Unknown library format");
     } else {
         Need(Manager(e.source) || e.source=="npx","Unknown package manager");
         Need(!e.location.empty() && std::all_of(e.location.begin(),e.location.end(),[](unsigned char c){
@@ -87,7 +88,21 @@ void AddLibrary(const fs::path& root,const LibraryEntry& e) {
     Check(e); auto entries=LoadLibraries(root);
     Need(std::none_of(entries.begin(),entries.end(),[&](auto& x){return x.name==e.name;}),"Library name already exists");
     if(Manager(e.source)) for(auto& x:entries) if(Manager(x.source)) Need(x.source==e.source,"Use one package manager per project");
-    entries.push_back(e); RefreshLibraries(root,entries);
+    auto saved=e;
+    if(e.source=="local") {
+        auto input=fs::u8path(e.location);
+        if(input.is_relative()) input=root/input;
+        Need(fs::is_regular_file(input),"Local library file not found");
+        auto dir=root/"pineapple-libs", publicDir=root/"public"/"pineapple-libs";
+        fs::create_directories(dir); fs::create_directories(publicDir);
+        std::string ext=e.format=="wasm"?".wasm":e.format=="css"?".css":e.format=="module"?".mjs":".js";
+        size_t i=0; fs::path output;
+        do { output=dir/("library-"+std::to_string(i++)+ext); } while(fs::exists(output));
+        fs::copy_file(input,output);
+        fs::copy_file(output,publicDir/output.filename(),fs::copy_options::overwrite_existing);
+        saved.location="./pineapple-libs/"+output.filename().u8string();
+    }
+    entries.push_back(saved); RefreshLibraries(root,entries);
 }
 void RemoveLibrary(const fs::path& root,size_t i) {
     auto entries=LoadLibraries(root); Need(i<entries.size(),"Library index out of range"); auto old=entries[i]; entries.erase(entries.begin()+i);

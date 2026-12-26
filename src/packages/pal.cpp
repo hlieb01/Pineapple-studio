@@ -1,8 +1,10 @@
 #include "packages/pal.h"
+#include "tools/language_catalog.h"
 #include "data/json5.h"
 #include "textio.h"
 #include <miniz.h>
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -14,13 +16,12 @@ void Require(bool ok,const std::string& message) { if(!ok) throw std::runtime_er
 std::string Language(const std::string& s) {
     if(s=="js" || s=="javascript") return "javascript";
     if(s=="ts" || s=="typescript") return "typescript";
-    if(s=="go") return "go";
     if(s=="rescr" || s=="rescript") return "rescript";
-    throw std::runtime_error("Language must be js, ts, go or rescript");
+    if(auto l=FindLanguage(s); l && *l->packageExtension) return l->name;
+    throw std::runtime_error("Unknown package language");
 }
 std::string Extension(const std::string& s) {
-    if(s=="javascript") return ".paljs"; if(s=="typescript") return ".palts";
-    if(s=="go") return ".palgo"; if(s=="rescript") return ".palrescr";
+    if(auto l=FindLanguage(s); l && *l->packageExtension) return l->packageExtension;
     throw std::runtime_error("Unknown package language");
 }
 bool SafeName(std::string name) {
@@ -33,7 +34,8 @@ Json5 Manifest(const std::string& text,const fs::path& archive) {
     auto m=ParseJson5(text);
     Require(m.At("format").String()=="pineapple-package" && m.At("version").Number()==1,"Unsupported manifest format/version");
     auto lang=Language(m.At("language").String());
-    if(!archive.empty()) Require(archive.extension()==Extension(lang),"Package extension does not match manifest language");
+    if(!archive.empty()) Require(archive.extension()==".pineapple" || archive.extension()==Extension(lang),
+                                "Package extension does not match manifest language");
     auto entry=m.At("entry").String(); Require(SafeName(entry) && entry.rfind("Code/",0)==0,"Manifest entry must be inside Code/");
     return m;
 }
@@ -68,18 +70,39 @@ struct Reader {
 }
 std::string PalLanguage(const std::string& extension) {
     if(extension==".paljs") return "javascript"; if(extension==".palts") return "typescript";
-    if(extension==".palgo") return "go"; if(extension==".palrescr") return "rescript";
-    throw std::runtime_error("Expected .paljs, .palts, .palgo or .palrescr");
+    if(extension==".palrescr") return "rescript";
+    if(auto l=FindLanguage(extension); l && *l->packageExtension) return l->name;
+    throw std::runtime_error("Unknown Pineapple package extension");
 }
 void InitPal(const fs::path& folder,const std::string& language) {
     auto lang=Language(language); Require(!fs::exists(folder) || (fs::is_directory(folder) && fs::is_empty(folder)),"Destination must be empty");
-    for(auto dir:{"Code","Lib","ASsembly","prefabs"}) fs::create_directories(folder/dir);
-    std::string entry=lang=="javascript"?"Code/main.js":lang=="typescript"?"Code/main.ts":lang=="go"?"Code/main.go":"Code/Main.res";
-    Json5::Object m{{"format","pineapple-package"},{"version",1.0},{"language",lang},{"entry",entry}};
+    for(auto dir:{"Code","Compiled","Assets","Lib","ASsembly","prefabs"}) fs::create_directories(folder/dir);
+    const auto* info=FindLanguage(lang);
+    Require(info!=nullptr,"Unknown language");
+    std::string entry=info->entry;
+    Json5::Object m{{"format","pineapple-package"},{"version",1.0},{"language",lang},{"entry",entry},
+        {"type",lang=="python"?"mod":"package"},{"runtime",info->runtime},
+        {"compiled",lang=="typescript"?"Compiled/main.js":""},
+        {"exports",Json5::Array{}},{"dependencies",Json5::Array{}},{"provides",Json5::Array{}}};
     Require(WriteText(folder/"manifest.json5",WriteJson5(m)+"\n"),"Cannot write manifest");
-    std::string source=lang=="go"?"package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"Hello from Pineapple\") }\n":
-        lang=="rescript"?"Js.log(\"Hello from Pineapple\")\n":"console.log(\"Hello from Pineapple\");\n";
+    std::string source=info->example;
     Require(WriteText(folder/entry,source),"Cannot write entry point");
+    if(lang=="javascript" || lang=="typescript") {
+        std::string name=folder.filename().u8string();
+        std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c) {
+            return (char)(std::isalnum(c)?std::tolower(c):'-');
+        });
+        if(name.empty() || name[0]=='-') name="pineapple-module";
+        Json5::Object pkg{{"name",name},{"version","0.1.0"},{"type","module"},
+            {"exports",lang=="typescript"?"./Compiled/main.js":"./Code/main.js"}};
+        if(lang=="typescript") {
+            pkg["scripts"]=Json5::Object{{"build","tsc"}};
+            pkg["devDependencies"]=Json5::Object{{"typescript","^5.8.3"}};
+            Require(WriteText(folder/"tsconfig.json",R"JSON({"compilerOptions":{"target":"ES2020","module":"ES2020","rootDir":"Code","outDir":"Compiled","declaration":true},"include":["Code/**/*.ts"]}
+)JSON"),"Cannot write TypeScript configuration");
+        }
+        Require(WriteText(folder/"package.json",WriteJson5(pkg)+"\n"),"Cannot write npm package metadata");
+    }
 }
 void PackPal(const fs::path& folder,const fs::path& archive) {
     auto m=Manifest(ReadText(folder/"manifest.json5"),archive);

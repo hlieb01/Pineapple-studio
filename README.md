@@ -63,4 +63,5 @@ ctest --test-dir build -C Release --output-on-failure
 
 GitHub Actions собирает Windows x64, Linux x64 и macOS ARM64. После успешной сборки и тестов push в `main` публикует архивы и файл `SHA256SUMS.txt` в Releases. Лицензии зависимостей находятся в `licenses/`.
 
+Новые языки, пакеты, MiniIDE и UI Layout описаны в [руководстве](docs/LANGUAGES-AND-UI.md).
 Подробности проверок и ограничения перечислены в [REPORT.md](REPORT.md).

@@ -17,6 +17,15 @@ std::wstring Decode(const std::string& s) {
 }
 bool Finite(double n) { return std::isfinite(n) && std::abs(n) < 1e8; }
 }
+Vec3 SceneTransform(const SceneObject& o,Vec3 p) {
+    p={p.x*o.scale*o.scaleAxes.x,p.y*o.scale*o.scaleAxes.y,p.z*o.scale*o.scaleAxes.z};
+    double c=std::cos(o.rotationX),s=std::sin(o.rotationX);
+    p={p.x,p.y*c-p.z*s,p.y*s+p.z*c};
+    c=std::cos(o.rotation); s=std::sin(o.rotation);
+    p={p.x*c-p.z*s,p.y,p.x*s+p.z*c};
+    c=std::cos(o.rotationZ); s=std::sin(o.rotationZ);
+    return {o.position.x+p.x*c-p.y*s,o.position.y+p.x*s+p.y*c,o.position.z+p.z};
+}
 Mesh MakeCube() {
     Mesh m;
     m.vertices = {{-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
@@ -44,6 +53,22 @@ Mesh MakeSphere() {
         int a=y*segments+x, b=y*segments+(x+1)%segments;
         m.faces.push_back({a,b,b+segments,a+segments});
     }
+    return m;
+}
+Mesh MakeCylinder(bool cone) {
+    Mesh m; constexpr int n=24;
+    for(int i=0;i<n;++i) {
+        double a=2*pi*i/n; m.vertices.push_back({std::cos(a),-1,std::sin(a)});
+    }
+    if(cone) {
+        m.vertices.push_back({0,1,0});
+        for(int i=0;i<n;++i) m.faces.push_back({i,(i+1)%n,n});
+    } else {
+        for(int i=0;i<n;++i) { double a=2*pi*i/n; m.vertices.push_back({std::cos(a),1,std::sin(a)}); }
+        for(int i=0;i<n;++i) m.faces.push_back({i,(i+1)%n,(i+1)%n+n,i+n});
+        std::vector<int> top; for(int i=0;i<n;++i) top.push_back(i+n); m.faces.push_back(std::move(top));
+    }
+    std::vector<int> bottom; for(int i=n-1;i>=0;--i) bottom.push_back(i); m.faces.push_back(std::move(bottom));
     return m;
 }
 bool ReadObj(const fs::path& path, Mesh& mesh) {
@@ -91,11 +116,12 @@ bool WriteObj(const fs::path& path, const Mesh& mesh) {
 }
 bool SaveScene(const fs::path& path, const std::vector<SceneObject>& objects) {
     std::ofstream out(path, std::ios::binary);
-    out << "PINEAPPLE_SCENE 2\n" << objects.size() << '\n' << std::setprecision(17);
+    out << "PINEAPPLE_SCENE 3\n" << objects.size() << '\n' << std::setprecision(17);
     for (const auto& o : objects) {
         out << std::quoted(Encode(o.name)) << ' ' << std::quoted(Encode(o.image.wstring())) << ' '
             << std::quoted(Encode(o.shader.wstring())) << '\n';
         out << o.position.x << ' ' << o.position.y << ' ' << o.position.z << ' ' << o.rotation << ' ' << o.scale << '\n';
+        out << o.rotationX << ' ' << o.rotationZ << ' ' << o.scaleAxes.x << ' ' << o.scaleAxes.y << ' ' << o.scaleAxes.z << '\n';
         out << o.mesh.vertices.size() << ' ' << o.mesh.faces.size() << '\n';
         for (auto v : o.mesh.vertices) out << v.x << ' ' << v.y << ' ' << v.z << '\n';
         for (const auto& f : o.mesh.faces) {
@@ -109,15 +135,18 @@ bool SaveScene(const fs::path& path, const std::vector<SceneObject>& objects) {
 bool ReadScene(const fs::path& path, std::vector<SceneObject>& objects) {
     std::ifstream in(path, std::ios::binary);
     std::string magic; int version; size_t count;
-    if (!(in >> magic >> version >> count) || magic != "PINEAPPLE_SCENE" || (version != 1 && version != 2) || count > 10000) return false;
+    if (!(in >> magic >> version >> count) || magic != "PINEAPPLE_SCENE" || (version < 1 || version > 3) || count > 10000) return false;
     std::vector<SceneObject> result;
     for (size_t n=0; n<count; ++n) {
         SceneObject o; std::string name, image, shader; size_t nv, nf;
         if (!(in >> std::quoted(name) >> std::quoted(image))) return false;
-        if (version == 2 && !(in >> std::quoted(shader))) return false;
+        if (version >= 2 && !(in >> std::quoted(shader))) return false;
         if (!(in >> o.position.x >> o.position.y >> o.position.z
-              >> o.rotation >> o.scale >> nv >> nf) || nv > 1000000 || nf > 1000000 ||
+              >> o.rotation >> o.scale) ||
               !Finite(o.position.x) || !Finite(o.position.y) || !Finite(o.position.z) || !Finite(o.rotation) || !Finite(o.scale)) return false;
+        if(version>=3 && (!(in >> o.rotationX >> o.rotationZ >> o.scaleAxes.x >> o.scaleAxes.y >> o.scaleAxes.z) ||
+            !Finite(o.rotationX) || !Finite(o.rotationZ) || !Finite(o.scaleAxes.x) || !Finite(o.scaleAxes.y) || !Finite(o.scaleAxes.z))) return false;
+        if(!(in >> nv >> nf) || nv>1000000 || nf>1000000) return false;
         o.name = Decode(name); o.image = Decode(image); o.shader = Decode(shader);
         for (size_t i=0; i<nv; ++i) {
             Vec3 v;
@@ -146,7 +175,8 @@ bool ExportSceneJson(const fs::path& path,const std::vector<SceneObject>& object
             << ",\"image\":" << JsString(ToUtf8(o.image.generic_wstring()))
             << ",\"shader\":" << JsString(ToUtf8(o.shader.generic_wstring()))
             << ",\"position\":[" << o.position.x << ',' << o.position.y << ',' << o.position.z
-            << "],\"rotationY\":" << o.rotation << ",\"scale\":" << o.scale << ",\"vertices\":[";
+            << "],\"rotationY\":" << o.rotation << ",\"rotationX\":" << o.rotationX << ",\"rotationZ\":" << o.rotationZ
+            << ",\"scale\":" << o.scale << ",\"scaleAxes\":[" << o.scaleAxes.x << ',' << o.scaleAxes.y << ',' << o.scaleAxes.z << "],\"vertices\":[";
         for(size_t i=0;i<o.mesh.vertices.size();++i) {
             if(i) out << ',';
             auto v=o.mesh.vertices[i]; out << '[' << v.x << ',' << v.y << ',' << v.z << ']';

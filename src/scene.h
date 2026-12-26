@@ -15,9 +15,13 @@ struct SceneObject {
     double rotation = 0, scale = 1;
     std::filesystem::path image;
     std::filesystem::path shader;
+    double rotationX=0, rotationZ=0;
+    Vec3 scaleAxes{1,1,1};
 };
+Vec3 SceneTransform(const SceneObject& object,Vec3 point);
 Mesh MakeCube();
 Mesh MakeSphere();
+Mesh MakeCylinder(bool cone=false);
 Mesh MakePlane();
 bool ReadObj(const std::filesystem::path& path, Mesh& mesh);
 bool WriteObj(const std::filesystem::path& path, const Mesh& mesh);

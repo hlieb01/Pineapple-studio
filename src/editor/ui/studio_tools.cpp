@@ -1,6 +1,9 @@
 #include "studio_tools.h"
 #include "tools/dependencies.h"
 #include "tools/commands.h"
+#include "tools/language_catalog.h"
+#include "editor/ui/mini_ide.h"
+#include "editor/ui/ui_layout_editor.h"
 #include "packages/pal.h"
 #include "shaders/graph.h"
 #include "textio.h"
@@ -21,6 +24,9 @@ struct Tools {
     ShaderGraph graph=DefaultGraph(); int selected=1,pending=-1,nodeType=0;
     float panX=0,panY=0,zoom=1;
     std::array<char,1024> graphPath{},libraryName{},libraryLocation{},fontPath{},command{},packageFolder{},packageFile{};
+    std::array<char,1024> codePath{};
+    std::array<char,262144> code{};
+    fs::path codeFile;
     int source=0,format=0,packageLanguage=0; std::string message,log,fontPending; ImFont* font=nullptr;
     Tools() { Set(graphPath,"shaders/graph.jam"); Set(libraryName,"library"); Set(libraryLocation,"https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"); Set(packageFolder,"packages/example"); Set(packageFile,"packages/example.paljs"); }
     void Reset(const fs::path& p) { bool was=open; *this=Tools{}; open=was; root=p; }
@@ -38,11 +44,11 @@ struct Tools {
         if(graph.output==selected) graph.output=-1; selected=pending=-1;
     }
     void Libraries() {
-        const char* sources[]={"CDN URL","npm","yarn","pnpm","npx"}; const char* formats[]={"script","module","css","wasm","tool"};
+        const char* sources[]={"CDN URL","npm","yarn","pnpm","npx","Local file"}; const char* formats[]={"script","module","css","wasm","tool"};
         ImGui::InputText("Name",libraryName.data(),libraryName.size());
-        if(ImGui::Combo("Source",&source,sources,5)) format=source==0?0:source==4?4:1;
-        ImGui::Combo("Format",&format,formats,5); ImGui::InputText("URL or package",libraryLocation.data(),libraryLocation.size());
-        if(ImGui::Button("Add library")) { AddLibrary(root,{libraryName.data(),sources[source]==std::string("CDN URL")?"cdn":sources[source],libraryLocation.data(),formats[format]}); message="Library added"; }
+        if(ImGui::Combo("Source",&source,sources,6)) format=source==4?4:source==0 || source==5?0:1;
+        ImGui::Combo("Format",&format,formats,5); ImGui::InputText("URL, path or package",libraryLocation.data(),libraryLocation.size());
+        if(ImGui::Button("Add library")) { AddLibrary(root,{libraryName.data(),source==0?"cdn":source==5?"local":sources[source],libraryLocation.data(),formats[format]}); message="Library added"; }
         auto entries=LoadLibraries(root);
         ImGui::Separator();
         for(size_t i=0;i<entries.size();++i) {
@@ -116,9 +122,23 @@ struct Tools {
         ImGui::SameLine(); if(ImGui::Button("Preview font")) fontPending=p.u8string();
         if(font) ImGui::PushFont(font,22); ImGui::TextUnformatted("Pineapple Studio 0123456789"); if(font) ImGui::PopFont();
     }
+    void MiniIDE() {
+        ImGui::InputText("File path",codePath.data(),codePath.size());
+        auto path=Resolve(root,codePath.data());
+        if(ImGui::Button("Open")) {
+            if(!fs::is_regular_file(path)) message="File not found";
+            else if(fs::file_size(path)>=code.size()) message="File exceeds editor capacity";
+            else { Set(code,ReadText(path)); codeFile=path; message="File opened"; }
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("Save") && !codeFile.empty()) message=WriteText(codeFile,code.data())?"File saved":"Save failed";
+        if(!codeFile.empty()) ImGui::TextUnformatted(codeFile.u8string().c_str());
+        DrawCodeEditor(code.data(),code.size());
+    }
     void Packages() {
-        const char* languages[]={"js","ts","go","rescript"};
-        ImGui::Combo("Package language",&packageLanguage,languages,4);
+        std::vector<const char*> languages;
+        for(const auto& l:LanguageCatalog()) if(*l.packageExtension) languages.push_back(l.name);
+        ImGui::Combo("Package language",&packageLanguage,languages.data(),(int)languages.size());
         ImGui::InputText("Package folder",packageFolder.data(),packageFolder.size());
         ImGui::InputText("Archive",packageFile.data(),packageFile.size());
         auto folder=Resolve(root,packageFolder.data()), file=Resolve(root,packageFile.data());
@@ -159,6 +179,8 @@ void DrawStudioTools(const fs::path& root,const std::function<void(const std::st
             auto safe=[&](auto&& f) { try { f(); } catch(const std::exception& e) { t.message=e.what(); } };
             if(ImGui::BeginTabBar("tool-tabs")) {
                 if(ImGui::BeginTabItem("Libraries")) { safe([&]{t.Libraries();}); ImGui::EndTabItem(); }
+                if(ImGui::BeginTabItem("MiniIDE")) { safe([&]{t.MiniIDE();}); ImGui::EndTabItem(); }
+                if(ImGui::BeginTabItem("UI Layout")) { safe([&]{DrawUiLayoutEditor(root,t.message);}); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Shader space")) { safe([&]{t.Graph(preview);}); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Texture paint")) { safe([&]{DrawTextureTools(root,t.message);}); ImGui::EndTabItem(); }
                 if(ImGui::BeginTabItem("Fonts")) { safe([&]{t.Fonts();}); ImGui::EndTabItem(); }

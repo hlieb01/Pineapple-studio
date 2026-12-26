@@ -2,6 +2,7 @@
 #include "textio.h"
 #ifndef _WIN32
 #include "kit_data.h"
+#include "ui_data.h"
 #endif
 bool WriteGameKit(const std::filesystem::path& root) {
 #ifdef _WIN32
@@ -12,8 +13,14 @@ bool WriteGameKit(const std::filesystem::path& root) {
     DWORD size=SizeofResource(nullptr,resource);
     if(!bytes || !size) return false;
     if (!WriteText(root/L"src"/L"pineapple-kit.js",std::string(bytes,size))) return false;
+    HRSRC ui=FindResourceW(nullptr,MAKEINTRESOURCEW(202),RT_RCDATA);
+    if(!ui) return false;
+    const char* uiBytes=(const char*)LockResource(LoadResource(nullptr,ui));
+    DWORD uiSize=SizeofResource(nullptr,ui);
+    if(!uiBytes || !uiSize || !WriteText(root/L"src"/L"pineapple-ui.js",std::string(uiBytes,uiSize))) return false;
 #else
     if (!WriteText(root/L"src"/L"pineapple-kit.js",PineappleKitData)) return false;
+    if (!WriteText(root/L"src"/L"pineapple-ui.js",PineappleUiData)) return false;
 #endif
     return WriteText(root/L"PINEAPPLE_API.md",R"DOC(# Pineapple game API
 

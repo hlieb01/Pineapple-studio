@@ -19,9 +19,9 @@ int main(int argc,char** argv) {
     if(args.size()>=2 && args[0]=="--root") { root=std::filesystem::u8path(args[1]); args.erase(args.begin(),args.begin()+2); }
     if(!args.empty() && args[0]=="--version") {
 #ifdef PINEAPPLE_DEBUG_CONSOLE
-        std::cout << "PineappleDebugConsole 0.3.0\n";
+        std::cout << "PineappleDebugConsole 0.5.0\n";
 #else
-        std::cout << "PineappleCLI 0.3.0\n";
+        std::cout << "PineappleCLI 0.5.0\n";
 #endif
         return 0;
     }

@@ -4,7 +4,7 @@ import * as k from "../src/runtime/pineapple-kit.js";
 
 test("API exports at least 200 callable functions", () => {
     assert.ok(Object.keys(k).length >= 200);
-    assert.ok(Object.values(k).every(v => typeof v === "function"));
+    assert.ok(Object.entries(k).filter(([name])=>name!=="pal").every(([,v]) => typeof v === "function"));
 });
 test("math and vectors", () => {
     assert.equal(k.clamp(12,0,10),10);
@@ -51,4 +51,19 @@ test("Wasm loader accepts a minimal module", async () => {
     globalThis.fetch=async()=>new Response(new Uint8Array([0,97,115,109,1,0,0,0]));
     try { assert.deepEqual(Object.keys(await k.loadWasm("example.wasm")),[]); }
     finally { globalThis.fetch=original; }
+});
+
+test("experimental hypercube geometry and projection",()=>{
+    const cube=k.hyperCube(4), p=k.rotatePlane([1,0,0,0],0,3,Math.PI/2);
+    assert.equal(cube.vertices.length,16);
+    assert.equal(cube.edges.length,32);
+    assert.equal(k.hyperCube(5).edges.length,80);
+    assert.ok(Math.abs(p[3]-1)<1e-9);
+    assert.deepEqual(k.spin4([1,2,3,4],[1,0,0,0],[1,0,0,0]),[1,2,3,4]);
+    assert.deepEqual(k.projectHyper([1,2,3,0]),[1,2,3]);
+    assert.equal(k.inHyperSlice([0,0,0,2],1,[0]),false);
+});
+test("game facade exposes the same module functions",()=>{
+    assert.equal(k.pal.scene.createWorld,k.createWorld);
+    assert.equal(k.pal.wasm.load,k.loadWasm);
 });

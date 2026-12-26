@@ -399,3 +399,61 @@ export function cachedAsset(cache,key,loader) {
     return cache.get(key);
 }
 export function clearAssetCache(cache) { cache.clear(); }
+
+// Experimental higher-dimensional geometry. Coordinates are plain number arrays.
+export function hyperCube(dim=4) {
+    if(!Number.isInteger(dim) || dim<2 || dim>5) throw RangeError("Dimension must be 2..5");
+    const vertices=Array.from({length:1<<dim},(_,i)=>Array.from({length:dim},(_,k)=>(i>>k)&1?1:-1));
+    const edges=[];
+    for(let i=0;i<vertices.length;i++) for(let k=0;k<dim;k++)
+        if(!((i>>k)&1)) edges.push([i,i|(1<<k)]);
+    return {dimension:dim,vertices,edges,experimental:dim>3};
+}
+export function rotatePlane(point,axisA,axisB,angle) {
+    if(axisA===axisB || axisA<0 || axisB<0 || axisA>=point.length || axisB>=point.length)
+        throw RangeError("Invalid rotation plane");
+    const out=point.slice(), c=Math.cos(angle), s=Math.sin(angle);
+    out[axisA]=point[axisA]*c-point[axisB]*s;
+    out[axisB]=point[axisA]*s+point[axisB]*c;
+    return out;
+}
+function hyperQuat(a,b) {
+    const [w,x,y,z]=a, [v,i,j,k]=b;
+    return [w*v-x*i-y*j-z*k,w*i+x*v+y*k-z*j,w*j-x*k+y*v+z*i,w*k+x*j-y*i+z*v];
+}
+export function spin4(point,left,right) {
+    const unit=q=>{const n=Math.hypot(...q); if(!n) throw RangeError("Zero quaternion"); return q.map(x=>x/n);};
+    const l=unit(left), r=unit(right), p=[point[3],point[0],point[1],point[2]];
+    const q=hyperQuat(hyperQuat(l,p),[r[0],-r[1],-r[2],-r[3]]);
+    return [q[1],q[2],q[3],q[0]];
+}
+export function projectHyper(point,distances=[4,4]) {
+    let p=point.slice(), i=0;
+    while(p.length>3) {
+        const distance=distances[i++]??4, denominator=distance-p[p.length-1];
+        if(Math.abs(denominator)<1e-6) return null;
+        const scale=distance/denominator;
+        p=p.slice(0,-1).map(x=>x*scale);
+    }
+    return p;
+}
+export function inHyperSlice(position,radius,slices) {
+    return slices.every((value,i)=>Math.abs((position[3+i]??Infinity)-value)<=radius);
+}
+export function createHyperSpace(dimension=4) {
+    if(![2,3,4,5].includes(dimension)) throw RangeError("Dimension must be 2..5");
+    return {dimension,experimental:dimension>3,bodies:[],slice:Array(Math.max(0,dimension-3)).fill(0)};
+}
+
+// Named entry point for the most frequently used game modules.
+export const pal=Object.freeze({
+    scene:Object.freeze({createWorld,createEntity,hasEntity,destroyEntity,setComponent,getComponent,
+        hasComponent,removeComponent,queryEntities,clearWorld,entityCount,createHyperSpace}),
+    assets:Object.freeze({loadImage,loadJson,loadText,createAssetCache,cachedAsset,clearAssetCache}),
+    input:Object.freeze({createInput,keyDown,keyPressed,keyReleased,pointerButton,endInputFrame,disposeInput}),
+    phys:Object.freeze({integrateVelocity,integrateAcceleration,gravityVelocity,dragVelocity,
+        seekVelocity,arrivalVelocity,impulseVelocity,bounceVelocity,createFixedStep,advanceFixedStep}),
+    wasm:Object.freeze({load:loadWasm}),
+    debug:Object.freeze({log:(...args)=>console.log(...args),warn:(...args)=>console.warn(...args)}),
+    draw:Object.freeze({drawLine,fillRect,strokeRect,fillCircle,strokeCircle,fillPolygon,drawText,drawSprite,drawGrid})
+});

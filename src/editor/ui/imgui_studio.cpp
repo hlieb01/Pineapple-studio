@@ -4,9 +4,11 @@
 #include "textio.h"
 #include "resource.h"
 #include "studio_tools.h"
+#include "scene_layout_ui.h"
 #include <imgui.h>
 #include <imgui_impl_win32.h>
 #include <imgui_impl_wgpu.h>
+#include <commdlg.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -29,6 +31,7 @@ struct ImGuiStudio::Impl {
     bool initialized=false,vertices=false,shaderWindow=false,shaderPreview=false,demo=false;
     int vertex=0;
     EditorCamera camera;
+    SceneLayoutState layout;
     EditorViewport viewport;
     std::array<char,65536> shaderBuffer{};
     std::string previewSource;
@@ -73,7 +76,7 @@ struct ImGuiStudio::Impl {
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.hIcon=LoadIconW(wc.hInstance,MAKEINTRESOURCEW(IDI_APP_ICON));
         wc.lpszClassName=L"PineappleImGuiStudio"; RegisterClassW(&wc);
-        window=CreateWindowExW(0,wc.lpszClassName,L"Pineapple-1x Studio",WS_OVERLAPPEDWINDOW,
+        window=CreateWindowExW(0,wc.lpszClassName,L"Scene Layout Maker — Pineapple Studio",WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,CW_USEDEFAULT,1150,720,owner,nullptr,wc.hInstance,this);
         if(!window) return false;
         renderer=std::make_unique<EditorWebGpuRenderer>();
@@ -193,69 +196,20 @@ struct ImGuiStudio::Impl {
     void Draw() {
         if(!initialized || !window || IsIconic(window)) return;
         PrepareStudioTools(); ImGui_ImplWGPU_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
-        auto* main=ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(main->WorkPos); ImGui::SetNextWindowSize(main->WorkSize);
-        auto flags=ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
-                   ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_MenuBar;
-        viewport={};
-        if(ImGui::Begin("Pineapple Studio",nullptr,flags)) {
-            if(ImGui::BeginMenuBar()) {
-                if(ImGui::BeginMenu("Сцена")) {
-                    if(ImGui::MenuItem("Сохранить")) action(StudioAction::Save);
-                    if(ImGui::MenuItem("Отменить")) action(StudioAction::Undo);
-                    ImGui::EndMenu();
-                }
-                if(ImGui::BeginMenu("Вид")) {
-                    if(ImGui::MenuItem("Сбросить камеру")) camera={};
-                    ImGui::MenuItem("Редактор WGSL",nullptr,&shaderWindow);
-                    ImGui::MenuItem("Демо Dear ImGui",nullptr,&demo);
-                    ImGui::EndMenu();
-                }
-                ImGui::EndMenuBar();
-            }
-            if(auto avatar=renderer->Avatar()) {
-                ImGui::Image((ImTextureID)(uintptr_t)avatar,ImVec2(30,30)); ImGui::SameLine();
-            }
-            if(ImGui::Button("Куб")) action(StudioAction::Cube);
-            ImGui::SameLine(); if(ImGui::Button("Сфера")) action(StudioAction::Sphere);
-            ImGui::SameLine(); if(ImGui::Button("Плоскость")) action(StudioAction::Plane);
-            ImGui::SameLine(); if(ImGui::Button("Копия")) action(StudioAction::Duplicate);
-            ImGui::SameLine(); if(ImGui::Button("Удалить")) action(StudioAction::Delete);
-            ImGui::SameLine(); if(ImGui::Button("WGSL")) shaderWindow=!shaderWindow;
-            ImGui::SameLine(); if(ImGui::Button("Инструменты")) action(StudioAction::Tools);
-            ImGui::SameLine(); if(ImGui::Button("Pineapple Tools")) ToggleStudioTools();
-            ImGui::SameLine();
-            if(ImGui::Checkbox("WGSL preview",&shaderPreview)) {
-                previewSource=shaderPreview?shaderBuffer.data():"";
-                if(shaderPreview) shaderWindow=true;
-            }
-            ImGui::Separator();
-            float height=ImGui::GetContentRegionAvail().y;
-            if(ImGui::BeginChild("Hierarchy",ImVec2(205,height),ImGuiChildFlags_Borders)) {
-                ImGui::TextUnformatted("Иерархия"); ImGui::Separator();
-                for(size_t i=0;i<objects.size();++i) {
-                    ImGui::PushID((int)i);
-                    auto name=ToUtf8(objects[i].name);
-                    if(ImGui::Selectable(name.c_str(),selected==(int)i)) {
-                        selected=(int)i; vertex=0; selectionChanged();
-                    }
-                    ImGui::PopID();
-                }
-            }
-            ImGui::EndChild(); ImGui::SameLine();
-            float width=std::max(100.f,ImGui::GetContentRegionAvail().x-275-ImGui::GetStyle().ItemSpacing.x);
-            if(ImGui::BeginChild("Viewport",ImVec2(width,height),ImGuiChildFlags_Borders,ImGuiWindowFlags_NoBackground)) {
-                auto avail=ImGui::GetContentRegionAvail();
-                if(avail.x>0 && avail.y>0) View(avail);
-            }
-            ImGui::EndChild(); ImGui::SameLine();
-            if(ImGui::BeginChild("Inspector",ImVec2(0,height),ImGuiChildFlags_Borders)) {
-                ImGui::TextUnformatted("Инспектор"); ImGui::Separator(); Inspector();
-                ImGui::TextWrapped("ПКМ вращает вид. Колесо меняет масштаб.");
-            }
-            ImGui::EndChild();
-        }
-        ImGui::End(); ShaderEditor(); if(demo) ImGui::ShowDemoWindow(&demo);
+        SceneLayoutActions actions;
+        actions.remember=remember; actions.changed=changed;
+        actions.save=[&]{action(StudioAction::Save);}; actions.undo=[&]{action(StudioAction::Undo);};
+        actions.tools=[] { ToggleStudioTools(); }; actions.shader=[&]{shaderWindow=!shaderWindow;};
+        actions.browse=[&]() -> std::filesystem::path {
+            wchar_t file[32768]{}; OPENFILENAMEW d{}; d.lStructSize=sizeof(d); d.hwndOwner=window;
+            d.lpstrFile=file; d.nMaxFile=32768; d.lpstrFilter=L"Scene assets\0*.obj;*.png;*.jpg;*.jpeg;*.bmp;*.wgsl\0All files\0*.*\0\0";
+            d.lpstrInitialDir=projectRoot.c_str(); d.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;
+            return GetOpenFileNameW(&d)?std::filesystem::path(file):std::filesystem::path{};
+        };
+        DrawSceneLayout(layout,projectRoot,objects,selected,actions);
+        viewport={layout.viewport.x,layout.viewport.y,layout.viewport.width,layout.viewport.height};
+        camera.layout=layout.camera;
+        ShaderEditor(); if(demo) ImGui::ShowDemoWindow(&demo);
         DrawStudioTools(projectRoot,[&](const std::string& s) { previewSource=s; shaderPreview=!s.empty(); });
         ImGui::Render();
         renderer->Render(viewport,camera,objects,selected,shaderPreview?previewSource:"",ImGui::GetDrawData());

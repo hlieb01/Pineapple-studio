@@ -1,0 +1,2 @@
+#pragma once
+static const char* SceneViewSource=R"PINEJS(@SCENE_VIEW_SOURCE@)PINEJS";

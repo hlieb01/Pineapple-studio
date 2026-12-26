@@ -2,6 +2,9 @@
 #include "../src/scene.h"
 #include "../src/paint.h"
 #include "../src/gpu_preview.h"
+#include "../src/layout_camera.h"
+#include "../src/scene_layout_export.h"
+#include "../src/shaders/source.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -69,6 +72,20 @@ int main(int argc, char** argv)
     if(!WriteGpuPreview(base,objects,"",preview) || Read(preview).find("createRenderPipelineAsync")==std::string::npos) return 14;
     if(!ExportSceneJson(base/L"scene.json",objects) ||
        Read(base/L"scene.json").find("\"vertices\"")==std::string::npos) return 15;
+    cube.position={0,0,0}; cube.rotationX=.4; cube.rotationZ=.2; cube.scaleAxes={2,3,4};
+    if(!SaveScene(sceneFile,{cube}) || !ReadScene(sceneFile,restored) ||
+       restored[0].rotationX!=.4 || restored[0].scaleAxes.z!=4) return 16;
+    LayoutCamera camera; camera.position={0,0,5}; camera.yaw=0; camera.pitch=0;
+    auto ray=LayoutScreenRay(camera,0,0,1);
+    SceneObject pick; pick.mesh=MakeCube();
+    if(LayoutPick({pick},ray)!=0 || std::abs(LayoutProject(camera,{0,0,0},1).x)>1e-6) return 17;
+    auto normalized=NormalizeWgsl("struct A { value: vec2\\<f32>, };\\\nlet d = 0.01 / d;");
+    if(normalized.find("vec2<f32>")==std::string::npos || normalized.find("max(d, 0.0001)")==std::string::npos) return 18;
+    if(!ExportSceneLayout(base,"test",{cube}).empty() ||
+       !fs::exists(base/"scene-layout"/"test"/"SceneLayoutJS.jsx") ||
+       !fs::exists(base/"scene-layout"/"test"/"SceneLayoutTS.tsx") ||
+       !fs::exists(base/"public"/"scene-layout"/"test"/"scene.json")) return 19;
+    if(ExportSceneLayout(base,"test",{cube}).empty()) return 20;
     std::cout << "Project template checks passed.\n";
     return 0;
 }

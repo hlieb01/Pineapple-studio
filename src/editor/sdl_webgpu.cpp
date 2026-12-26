@@ -2,6 +2,8 @@
 #include "gpu_preview.h"
 #include "paint.h"
 #include "textures/image.h"
+#include "shader_resources.h"
+#include "shaders/source.h"
 #include "textio.h"
 #include <imgui_impl_wgpu.h>
 #include <algorithm>
@@ -40,7 +42,7 @@ std::string Solid(double r,double g,double b) {
 const char* ImageShader() {
     return R"WGSL(
 struct Vertex { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
-@vertex fn vs_main(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>) -> Vertex {
+@vertex fn vs_main(@location(0) p: vec3<f32>, @location(2) uv: vec2<f32>) -> Vertex {
     var v: Vertex; v.pos=vec4<f32>(p,1.0); v.uv=uv; return v;
 }
 @group(0) @binding(0) var image: texture_2d<f32>;
@@ -49,8 +51,7 @@ struct Vertex { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 )WGSL";
 }
 Vec3 World(const SceneObject& o,Vec3 v) {
-    double c=std::cos(o.rotation),s=std::sin(o.rotation);
-    return {o.position.x+(v.x*c-v.z*s)*o.scale,o.position.y+v.y*o.scale,o.position.z+(v.x*s+v.z*c)*o.scale};
+    return SceneTransform(o,v);
 }
 }
 
@@ -69,11 +70,13 @@ struct SdlWebGpu::Impl {
     size_t capacity=0; int width=0,height=0;
     std::map<std::pair<bool,std::string>,WGPURenderPipeline> pipelines;
     std::map<std::pair<bool,std::string>,std::string> errors;
+    std::map<WGPURenderPipeline,ShaderUniform> uniforms;
     std::string error;
 #ifdef __APPLE__
     SDL_MetalView metal=nullptr;
 #endif
     ~Impl() {
+        for(auto& u:uniforms) u.second.Release();
         for(auto& i:images) i.second.Release();
         if(sampler) wgpuSamplerRelease(sampler);
         for(auto& p:pipelines) if(p.second) wgpuRenderPipelineRelease(p.second);
@@ -110,18 +113,22 @@ struct SdlWebGpu::Impl {
         auto key=std::make_pair(lines,code);
         auto it=pipelines.find(key); if(it!=pipelines.end()) return it->second;
         auto bad=errors.find(key); if(bad!=errors.end()) { error=bad->second; return nullptr; }
+        if(!SupportedShaderResources(code,textured,error)) { errors[key]=error; return nullptr; }
+        bool fullscreen=FullscreenShader(code),needsUniform=!textured && UniformShader(code);
         wgpuDevicePushErrorScope(device,WGPUErrorFilter_Validation);
         WGPUShaderSourceWGSL wgsl=WGPU_SHADER_SOURCE_WGSL_INIT; wgsl.code={code.c_str(),code.size()};
         WGPUShaderModuleDescriptor sm=WGPU_SHADER_MODULE_DESCRIPTOR_INIT; sm.nextInChain=&wgsl.chain;
         auto module=wgpuDeviceCreateShaderModule(device,&sm);
         WGPURenderPipeline pipeline=nullptr;
+        ShaderUniform uniform;
         if(module) {
-            WGPUVertexAttribute attrs[2]={WGPU_VERTEX_ATTRIBUTE_INIT,WGPU_VERTEX_ATTRIBUTE_INIT};
+            WGPUVertexAttribute attrs[3]={WGPU_VERTEX_ATTRIBUTE_INIT,WGPU_VERTEX_ATTRIBUTE_INIT,WGPU_VERTEX_ATTRIBUTE_INIT};
             attrs[0].format=WGPUVertexFormat_Float32x3; attrs[0].shaderLocation=0;
-            attrs[1].format=WGPUVertexFormat_Float32x2; attrs[1].shaderLocation=1; attrs[1].offset=3*sizeof(float);
+            attrs[1].format=WGPUVertexFormat_Float32x3; attrs[1].shaderLocation=1; attrs[1].offset=3*sizeof(float);
+            attrs[2].format=WGPUVertexFormat_Float32x2; attrs[2].shaderLocation=2; attrs[2].offset=6*sizeof(float);
             WGPUVertexBufferLayout layout=WGPU_VERTEX_BUFFER_LAYOUT_INIT;
-            layout.arrayStride=5*sizeof(float); layout.stepMode=WGPUVertexStepMode_Vertex;
-            layout.attributeCount=textured?2:1; layout.attributes=attrs;
+            layout.arrayStride=8*sizeof(float); layout.stepMode=WGPUVertexStepMode_Vertex;
+            layout.attributeCount=3; layout.attributes=attrs;
             WGPUColorTargetState color=WGPU_COLOR_TARGET_STATE_INIT; color.format=format;
             WGPUFragmentState frag=WGPU_FRAGMENT_STATE_INIT;
             frag.module=module; frag.entryPoint=Str("fs_main"); frag.targetCount=1; frag.targets=&color;
@@ -129,19 +136,30 @@ struct SdlWebGpu::Impl {
             ds.depthWriteEnabled=lines?WGPUOptionalBool_False:WGPUOptionalBool_True;
             ds.depthCompare=lines?WGPUCompareFunction_Always:WGPUCompareFunction_LessEqual;
             WGPURenderPipelineDescriptor pd=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-            pd.vertex.module=module; pd.vertex.entryPoint=Str("vs_main"); pd.vertex.bufferCount=1; pd.vertex.buffers=&layout;
+            pd.vertex.module=module; pd.vertex.entryPoint=Str("vs_main"); pd.vertex.bufferCount=fullscreen?0:1; pd.vertex.buffers=fullscreen?nullptr:&layout;
             pd.primitive.topology=lines?WGPUPrimitiveTopology_LineList:WGPUPrimitiveTopology_TriangleList;
             pd.primitive.cullMode=WGPUCullMode_None; pd.depthStencil=&ds; pd.fragment=&frag;
-            pipeline=wgpuDeviceCreateRenderPipeline(device,&pd); wgpuShaderModuleRelease(module);
+            pipeline=wgpuDeviceCreateRenderPipeline(device,&pd);
+            if(pipeline && needsUniform) uniform.Create(device,pipeline,fullscreen);
+            wgpuShaderModuleRelease(module);
         }
         Scope result; WGPUPopErrorScopeCallbackInfo cb=WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
         cb.mode=WGPUCallbackMode_AllowProcessEvents; cb.callback=ScopeReady; cb.userdata1=&result;
         wgpuDevicePopErrorScope(device,cb); Wait(result);
         if(!result.ok || !pipeline) {
+            uniform.Release();
             if(pipeline) wgpuRenderPipelineRelease(pipeline);
             error=result.error.empty()?"Cannot create shader pipeline":result.error; errors.emplace(key,error); return nullptr;
         }
+        if(needsUniform) {
+            if(!uniform.group) { uniform.Release();wgpuRenderPipelineRelease(pipeline);error="Cannot bind shader uniform";errors[key]=error;return nullptr; }
+            uniforms.emplace(pipeline,uniform);
+        }
         pipelines.emplace(key,pipeline); return pipeline;
+    }
+    WGPUBindGroup UniformGroup(WGPURenderPipeline pipeline,float w,float h,const std::array<float,16>& matrix) {
+        auto it=uniforms.find(pipeline); if(it==uniforms.end()) return nullptr;
+        it->second.Update(queue,w,h,ShaderTime(),matrix); return it->second.group;
     }
     WGPUBindGroup ImageGroup(const std::filesystem::path& file,WGPURenderPipeline pipeline) {
         std::error_code ec; auto modified=std::filesystem::last_write_time(file,ec); if(ec) return nullptr;
@@ -234,6 +252,7 @@ void SdlWebGpu::Render(int width,int height,const StudioViewport& vp,const Studi
     if(!r.device || !r.Resize(width,height)) return;
     wgpuInstanceProcessEvents(r.instance); r.error.clear();
     if(r.pipelines.size()+r.errors.size()>64) {
+        for(auto& u:r.uniforms) u.second.Release(); r.uniforms.clear();
         for(auto& i:r.images) i.second.Release();
         r.images.clear();
         for(auto& p:r.pipelines) wgpuRenderPipelineRelease(p.second);
@@ -251,8 +270,21 @@ void SdlWebGpu::Render(int width,int height,const StudioViewport& vp,const Studi
     if(!view) { wgpuTextureRelease(st.texture); return; }
     struct Draw { WGPURenderPipeline pipeline; uint32_t first,count; WGPUBindGroup group=nullptr; };
     std::vector<Draw> draws; std::vector<float> vertices;
-    auto first=[&](){ return (uint32_t)(vertices.size()/5); };
-    auto add=[&](Vec3 p,float u=0,float v=0) {
+    float vw=std::max(1.f,vp.width),vh=std::max(1.f,vp.height);
+    auto matrix=cam.layout.enabled?LayoutMatrix(cam.layout,vw/vh):OrbitMatrix(cam.yaw,cam.pitch,cam.zoom,vw,vh);
+    auto first=[&](){ return (uint32_t)(vertices.size()/8); };
+    auto add=[&](Vec3 p,float u=0,float v=0,Vec3 normal={0,1,0},bool world=false) {
+        if(world) {
+            vertices.push_back((float)p.x);vertices.push_back((float)p.y);vertices.push_back((float)p.z);
+            vertices.push_back((float)normal.x);vertices.push_back((float)normal.y);vertices.push_back((float)normal.z);
+            vertices.push_back(u);vertices.push_back(v);return;
+        }
+        if(cam.layout.enabled) {
+            auto q=LayoutProject(cam.layout,p,std::max(1.f,vp.width)/std::max(1.f,vp.height));
+            vertices.push_back((float)q.x); vertices.push_back((float)q.y); vertices.push_back((float)q.z);
+            vertices.push_back((float)normal.x);vertices.push_back((float)normal.y);vertices.push_back((float)normal.z);
+            vertices.push_back(u); vertices.push_back(v); return;
+        }
         double x=p.x*std::cos(cam.yaw)-p.z*std::sin(cam.yaw);
         double z=p.x*std::sin(cam.yaw)+p.z*std::cos(cam.yaw);
         double y=p.y*std::cos(cam.pitch)-z*std::sin(cam.pitch);
@@ -261,18 +293,24 @@ void SdlWebGpu::Render(int width,int height,const StudioViewport& vp,const Studi
         vertices.push_back((float)(2*x*k/std::max(1.f,vp.width)));
         vertices.push_back((float)(2*y*k/std::max(1.f,vp.height)));
         vertices.push_back((float)std::clamp(.5-d*.025,.001,.999));
+        vertices.push_back((float)normal.x);vertices.push_back((float)normal.y);vertices.push_back((float)normal.z);
         vertices.push_back(u); vertices.push_back(v);
     };
     auto finish=[&](WGPURenderPipeline p,uint32_t start,WGPUBindGroup group=nullptr) { if(p && first()>start) draws.push_back({p,start,first()-start,group}); };
     if(vp.width>1 && vp.height>1) {
         auto start=first();
-        for(int i=-20;i<=20;++i) {
-            add({(double)i,0,-20}); add({(double)i,0,20}); add({-20,0,(double)i}); add({20,0,(double)i});
+        double cx=cam.layout.enabled?std::floor(cam.layout.position.x):0,cz=cam.layout.enabled?std::floor(cam.layout.position.z):0;
+        for(int i=-20;i<=20 && (!cam.layout.enabled || cam.layout.grid);++i) {
+            add({cx+i,0,cz-20}); add({cx+i,0,cz+20}); add({cx-20,0,cz+i}); add({cx+20,0,cz+i});
         }
         finish(r.Pipeline(true,Solid(.18,.22,.27)),start);
         std::vector<SceneObject> sample;
         const auto* scene=&objects;
-        if(!preview.empty()) { SceneObject cube; cube.mesh=MakeCube(); sample.push_back(std::move(cube)); scene=&sample; }
+        if(!preview.empty()) {
+            if(selected>=0 && selected<(int)objects.size()) sample.push_back(objects[selected]);
+            else { SceneObject cube; cube.mesh=MakeCube(); sample.push_back(std::move(cube)); }
+            scene=&sample;
+        }
         for(size_t n=0;n<scene->size();++n) {
             const auto& o=(*scene)[n]; std::string shader=preview;
             WGPURenderPipeline p=nullptr; WGPUBindGroup group=nullptr;
@@ -282,17 +320,27 @@ void SdlWebGpu::Render(int width,int height,const StudioViewport& vp,const Studi
                 if(!group) p=nullptr;
             }
             if(shader.empty() && !o.shader.empty()) shader=ReadText(root/o.shader);
+            if(!shader.empty()) shader=NormalizeWgsl(shader);
             if(shader.empty() && !group) shader=(int)n==selected?Solid(.22,.72,.46):Solid(.40,.65,.80);
-            if(!p) p=r.Pipeline(false,shader); if(!p) continue;
-            if(shader.find("vertex_index")!=std::string::npos) { draws.push_back({p,0,3}); continue; }
+            if(!p) p=r.Pipeline(false,shader);
+            if(!p) { shader=Solid(.40,.65,.80);p=r.Pipeline(false,shader);if(!p) continue; }
+            bool world=!FullscreenShader(shader) && UniformShader(shader);
+            if(!group) group=r.UniformGroup(p,vw,vh,matrix);
+            if(FullscreenShader(shader)) { draws.push_back({p,0,3,group}); continue; }
             start=first();
             for(const auto& face:o.mesh.faces) for(size_t i=2;i<face.size();++i) {
                 int indices[]={face[0],face[i-1],face[i]}; bool valid=true;
                 for(int index:indices) if(index<0 || index>=(int)o.mesh.vertices.size()) valid=false;
-                if(valid) for(int index:indices) {
+                Vec3 normal{};
+                if(valid) {
+                    auto a=World(o,o.mesh.vertices[indices[0]]),b=World(o,o.mesh.vertices[indices[1]]),c=World(o,o.mesh.vertices[indices[2]]);
+                    normal=LUnit(LCross(LSub(b,a),LSub(c,a)));
+                }
+                if(valid) for(int corner=0;corner<3;++corner) {
+                    int index=indices[corner];
                     constexpr float uv[4][2]={{0,0},{1,0},{1,1},{0,1}};
-                    if(group && index<4) add(World(o,o.mesh.vertices[index]),uv[index][0],uv[index][1]);
-                    else add(World(o,o.mesh.vertices[index]));
+                    int uvIndex=(corner==0?0:corner==1?(int)i-1:(int)i)%4;
+                    add(World(o,o.mesh.vertices[index]),uv[uvIndex][0],uv[uvIndex][1],normal,world);
                 }
             }
             finish(p,start,group);
@@ -317,10 +365,10 @@ void SdlWebGpu::Render(int width,int height,const StudioViewport& vp,const Studi
     auto pass=wgpuCommandEncoderBeginRenderPass(encoder,&pd);
     uint32_t x=(uint32_t)std::clamp(vp.x,0.f,(float)width),y=(uint32_t)std::clamp(vp.y,0.f,(float)height);
     uint32_t w=(uint32_t)std::clamp(vp.width,0.f,(float)(width-x)),h=(uint32_t)std::clamp(vp.height,0.f,(float)(height-y));
-    if(w && h && r.buffer && bytes) {
+    if(w && h) {
         wgpuRenderPassEncoderSetViewport(pass,(float)x,(float)y,(float)w,(float)h,0,1);
         wgpuRenderPassEncoderSetScissorRect(pass,x,y,w,h);
-        wgpuRenderPassEncoderSetVertexBuffer(pass,0,r.buffer,0,bytes);
+        if(r.buffer && bytes) wgpuRenderPassEncoderSetVertexBuffer(pass,0,r.buffer,0,bytes);
         for(auto d:draws) {
             wgpuRenderPassEncoderSetPipeline(pass,d.pipeline);
             if(d.group) wgpuRenderPassEncoderSetBindGroup(pass,0,d.group,0,nullptr);
